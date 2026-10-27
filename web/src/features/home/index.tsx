@@ -18,6 +18,7 @@ import {
   Plus,
   Sparkles,
 } from 'lucide-react'
+import { useAuthStore } from '@/stores/auth-store'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -34,6 +35,7 @@ import { ProgressBar, StatCard } from '@/components/teacher/widgets'
 const className = (id: string) => classes.find((c) => c.id === id)?.name ?? ''
 
 export function Home() {
+  const user = useAuthStore((s) => s.auth.user)
   const active = assignments.filter((a) => a.status !== 'done')
   const upcoming = lessons.filter((l) => l.status !== 'done').slice(0, 3)
   const hotQuestions = questions
@@ -43,8 +45,8 @@ export function Home() {
 
   return (
     <PageLayout
-      title='早上好，王老师'
-      description='成都市温江区二十一世纪学校 · 10 月 27 日 周一 · 今天有 2 节课，17 道题等你复核'
+      title={`你好，${user?.display_name ?? '老师'}`}
+      description={`${user?.school_name ?? '教师工作台'} · 教学工作概览（示例）`}
       actions={
         <>
           <Button variant='outline'>

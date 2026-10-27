@@ -12,7 +12,8 @@ export type Tool =
 export type ToolSettings = {
   tool: Tool
   color: string
-  size: 'S' | 'M' | 'L'
+  /** 笔画粗细（1–16，默认 6；约等于旧三档 S=4 / M=6 / L=9） */
+  size: number
   stamp: MarkShape
 }
 

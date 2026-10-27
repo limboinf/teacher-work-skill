@@ -21,8 +21,8 @@ import warnings
 
 from PIL import Image
 
-from annotations import validate_annotations
-import homework_marker as marker
+from .annotations import validate_annotations
+from . import homework_marker as marker
 
 SUBMIT_INTERVAL = 6.2
 # 云端任务彼此独立：按限流逐张提交，已提交的并行轮询，不必等上一张批完。
@@ -101,10 +101,19 @@ class BatchService:
                     reviewed INTEGER NOT NULL DEFAULT 0,
                     UNIQUE(batch_id, position)
                 );
+                CREATE TABLE IF NOT EXISTS batch_queue (
+                    batch_id TEXT PRIMARY KEY REFERENCES batches(id),
+                    enqueued_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS service_state (
                     key TEXT PRIMARY KEY, value TEXT NOT NULL
                 );
             """)
+            batch_columns = {row["name"] for row in db.execute("PRAGMA table_info(batches)")}
+            for column in ("school_id", "owner_user_id"):
+                if column not in batch_columns:
+                    db.execute(f"ALTER TABLE batches ADD COLUMN {column} TEXT")
+            db.execute("CREATE INDEX IF NOT EXISTS batches_owner_idx ON batches(school_id, owner_user_id)")
             existing = {row["name"] for row in db.execute("PRAGMA table_info(pages)")}
             for name, kind in _PROGRESS_COLUMNS.items():
                 if name not in existing:
@@ -116,6 +125,7 @@ class BatchService:
                 self._recover_interrupted()
             finally:
                 self._release_execution_lock(lock)
+        self._kick_queue()
 
     @contextmanager
     def _db(self):
@@ -153,7 +163,10 @@ class BatchService:
                        ("上次查询中断，可继续查询原任务。",))
 
     def create_batch(self, title: str, uploads: list[tuple[str, bytes]],
-                     step_correction: bool = False) -> str:
+                     step_correction: bool = False, *, school_id: str | None = None,
+                     owner_user_id: str | None = None) -> str:
+        if (school_id is None) != (owner_user_id is None):
+            raise ValueError("批次归属不完整")
         if not uploads:
             raise ValueError("请至少上传一张图片")
         validated = [(name, data, _validate_image(data)) for name, data in uploads]
@@ -162,9 +175,9 @@ class BatchService:
         directory.mkdir(parents=True)
         try:
             with self._db() as db:
-                db.execute("INSERT INTO batches VALUES (?,?,?,?)",
+                db.execute("INSERT INTO batches (id,title,created_at,mode,school_id,owner_user_id) VALUES (?,?,?,?,?,?)",
                            (batch_id, title.strip() or "未命名批次", _now(),
-                            "step" if step_correction else "standard"))
+                            "step" if step_correction else "standard", school_id, owner_user_id))
                 for position, (name, data, (ext, width, height)) in enumerate(validated):
                     page_id = uuid.uuid4().hex
                     path = directory / f"{page_id}{ext}"
@@ -184,7 +197,7 @@ class BatchService:
             raise ValueError("没有可导入的批改结果")
         batch_id = uuid.uuid4().hex
         with self._db() as db:
-            db.execute("INSERT INTO batches VALUES (?,?,?,?)",
+            db.execute("INSERT INTO batches (id,title,created_at,mode) VALUES (?,?,?,?)",
                        (batch_id, title.strip() or "导入批次", _now(), "imported"))
             for position, (name, source) in enumerate(named_results):
                 result = _recount(json.loads(json.dumps(source, ensure_ascii=False)))
@@ -198,19 +211,73 @@ class BatchService:
                             json.dumps(result, ensure_ascii=False)))
         return batch_id
 
-    def list_batches(self) -> list[dict]:
+    def list_batches(self, *, school_id: str | None = None,
+                     owner_user_id: str | None = None) -> list[dict]:
+        if (school_id is None) != (owner_user_id is None):
+            raise ValueError("批次归属不完整")
+        where = "WHERE b.school_id=? AND b.owner_user_id=?" if school_id is not None else ""
+        params = (school_id, owner_user_id) if school_id is not None else ()
+        return self._list_batches(where, params)
+
+    def list_school_batches(self, school_id: str) -> list[dict]:
+        if not school_id:
+            raise ValueError("学校归属不完整")
+        return self._list_batches("WHERE b.school_id=? AND b.owner_user_id IS NOT NULL", (school_id,))
+
+    def _list_batches(self, where: str, params: tuple) -> list[dict]:
         with self._db() as db:
-            rows = db.execute("""SELECT b.*, COUNT(p.id) AS total,
+            rows = db.execute(f"""SELECT b.*, COUNT(p.id) AS total,
                 SUM(p.status='done') AS done,
                 SUM(p.status IN ('failed','uncertain')) AS failed,
                 SUM(p.status IN ('pending','submitting','polling','timeout')) AS pending
                 FROM batches b LEFT JOIN pages p ON p.batch_id=b.id
-                GROUP BY b.id ORDER BY b.created_at DESC""").fetchall()
+                {where} GROUP BY b.id ORDER BY b.created_at DESC""", params).fetchall()
         return [dict(row) for row in rows]
 
-    def get_batch(self, batch_id: str) -> dict:
+    def require_batch_owner(self, batch_id: str, school_id: str, user_id: str) -> None:
         with self._db() as db:
-            row = db.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+            row = db.execute("SELECT 1 FROM batches WHERE id=? AND school_id=? AND owner_user_id=?",
+                             (batch_id, school_id, user_id)).fetchone()
+        if row is None:
+            raise ValueError("批次不存在")
+
+    def require_page_owner(self, page_id: str, school_id: str, user_id: str) -> None:
+        with self._db() as db:
+            row = db.execute("""SELECT 1 FROM pages p JOIN batches b ON b.id=p.batch_id
+                                WHERE p.id=? AND b.school_id=? AND b.owner_user_id=?""",
+                             (page_id, school_id, user_id)).fetchone()
+        if row is None:
+            raise ValueError("作业页不存在")
+
+    def get_school_batch(self, batch_id: str, school_id: str) -> dict:
+        if not school_id:
+            raise ValueError("学校归属不完整")
+        with self._db() as db:
+            row = db.execute("SELECT owner_user_id FROM batches WHERE id=? AND school_id=? AND owner_user_id IS NOT NULL",
+                             (batch_id, school_id)).fetchone()
+        if row is None:
+            raise ValueError("批次不存在")
+        return self.get_batch(batch_id, school_id=school_id, owner_user_id=row["owner_user_id"])
+
+    def require_page_school(self, page_id: str, school_id: str) -> None:
+        if not school_id:
+            raise ValueError("学校归属不完整")
+        with self._db() as db:
+            row = db.execute("""SELECT 1 FROM pages p JOIN batches b ON b.id=p.batch_id
+                WHERE p.id=? AND b.school_id=? AND b.owner_user_id IS NOT NULL""",
+                (page_id, school_id)).fetchone()
+        if row is None:
+            raise ValueError("作业页不存在")
+
+    def get_batch(self, batch_id: str, *, school_id: str | None = None, owner_user_id: str | None = None) -> dict:
+        with self._db() as db:
+            if school_id is not None and owner_user_id is not None:
+                row = db.execute("SELECT * FROM batches WHERE id=? AND school_id=? AND owner_user_id=?",
+                                 (batch_id, school_id, owner_user_id)).fetchone()
+            elif school_id is None and owner_user_id is None:
+                row = db.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+            else:
+                raise ValueError("批次归属不完整")
             if row is None:
                 raise ValueError("批次不存在")
             pages = [dict(p) for p in db.execute(f"""SELECT {_PAGE_FIELDS} FROM pages
@@ -218,7 +285,7 @@ class BatchService:
         for page in pages:
             page["reviewed"] = bool(page["reviewed"])
         return {**dict(row), "pages": pages, "total": len(pages),
-                "eta_seconds": self._eta_seconds(row["mode"]),
+                "eta_seconds": self._eta_seconds(row["mode"], school_id=school_id, owner_user_id=owner_user_id),
                 "done": sum(p["status"] == "done" for p in pages),
                 "failed": sum(p["status"] in {"failed", "uncertain"} for p in pages),
                 "pending": sum(p["status"] in {"pending", "submitting", "polling", "timeout"}
@@ -232,14 +299,16 @@ class BatchService:
             raise ValueError("作业页不存在")
         return {**dict(row), "reviewed": bool(row["reviewed"])}
 
-    def _eta_seconds(self, mode: str) -> int:
+    def _eta_seconds(self, mode: str, *, school_id: str | None = None, owner_user_id: str | None = None) -> int:
         """同模式最近完成页的提交→完成耗时中位数，供前端估算剩余时间。"""
         with self._db() as db:
-            rows = db.execute("""SELECT p.submitted_at, p.finished_at FROM pages p
+            scope = " AND b.school_id=? AND b.owner_user_id=?" if school_id is not None else ""
+            params = (mode, school_id, owner_user_id, ETA_SAMPLES) if school_id is not None else (mode, ETA_SAMPLES)
+            rows = db.execute(f"""SELECT p.submitted_at, p.finished_at FROM pages p
                 JOIN batches b ON b.id=p.batch_id
                 WHERE b.mode=? AND p.status='done' AND p.submitted_at IS NOT NULL
-                  AND p.finished_at IS NOT NULL
-                ORDER BY p.finished_at DESC LIMIT ?""", (mode, ETA_SAMPLES)).fetchall()
+                  AND p.finished_at IS NOT NULL {scope}
+                ORDER BY p.finished_at DESC LIMIT ?""", params).fetchall()
         durations = [(datetime.fromisoformat(r["finished_at"])
                       - datetime.fromisoformat(r["submitted_at"])).total_seconds() for r in rows]
         return round(statistics.median(durations)) if durations else DEFAULT_ETA_SECONDS
@@ -254,6 +323,40 @@ class BatchService:
         with self._db() as db:
             db.execute(f"UPDATE pages SET {','.join(k + '=?' for k in fields)} WHERE id=?",
                        (*fields.values(), page_id))
+
+    def enqueue(self, batch_id: str) -> bool:
+        """Persist a request before starting work, so a busy worker never loses it."""
+        self.get_batch(batch_id)
+        with self._db() as db:
+            db.execute("INSERT OR IGNORE INTO batch_queue(batch_id,enqueued_at) VALUES (?,?)",
+                       (batch_id, _now()))
+        self._kick_queue()
+        return self.is_running(batch_id)
+
+    def _kick_queue(self) -> None:
+        key = str(self.root)
+        with _REGISTRY_LOCK:
+            current = _WORKERS.get(key)
+            if current and current[1].is_alive() and current[1] is not threading.current_thread():
+                return
+            lock = self._try_execution_lock()
+            if lock is None:
+                return
+            try:
+                with self._db() as db:
+                    row = db.execute("SELECT batch_id FROM batch_queue ORDER BY enqueued_at, batch_id LIMIT 1").fetchone()
+                    if row is None:
+                        self._release_execution_lock(lock)
+                        return
+                    batch_id = row["batch_id"]
+                    db.execute("INSERT OR REPLACE INTO service_state VALUES ('active_batch',?)", (batch_id,))
+                worker = threading.Thread(target=self._run, args=(batch_id, lock),
+                                          name=f"批改-{batch_id[:8]}", daemon=True)
+                _WORKERS[key] = (batch_id, worker)
+                worker.start()
+            except Exception:
+                self._release_execution_lock(lock)
+                raise
 
     def start(self, batch_id: str) -> bool:
         self.get_batch(batch_id)
@@ -484,7 +587,10 @@ class BatchService:
                         pool.submit(self._poll_page, client, page, job_id)
         finally:
             # 保持注册项直到线程退出；不要在释放文件锁前开放新线程。
+            with self._db() as db:
+                db.execute("DELETE FROM batch_queue WHERE batch_id=?", (batch_id,))
             self._release_execution_lock(lock)
+            self._kick_queue()
 
     def _submit_page(self, client, page: dict, args) -> str | None:
         """提交一页并返回任务编号；提交未确认时记录原因并返回 None。"""

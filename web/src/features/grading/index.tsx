@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ImagePlus, Loader2, Sparkles, X } from 'lucide-react'
 import { toast } from 'sonner'
+import { useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -17,19 +18,20 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { PageLayout } from '@/components/layout/page-layout'
-import { gradingApi } from './api'
+import { canEditBatch, gradingApi, gradingKey } from './api'
 
 const ACCEPT = ['image/jpeg', 'image/png', 'image/bmp']
 
 export function Grading() {
   const navigate = useNavigate()
+  const user = useAuthStore((s) => s.auth.user)
   const [files, setFiles] = useState<File[]>([])
   const [title, setTitle] = useState('')
   const [stepCorrection, setStepCorrection] = useState(true)
   const [dragging, setDragging] = useState(false)
 
   const batches = useQuery({
-    queryKey: ['grading', 'batches'],
+    queryKey: gradingKey('batches'),
     queryFn: gradingApi.listBatches,
   })
 
@@ -52,7 +54,11 @@ export function Grading() {
   return (
     <PageLayout
       title='作业批改'
-      description='上传作业照片，AI 批改后在卷面上直接用画笔复核'
+      description={
+        user?.role === 'school_admin'
+          ? '上传并批改自己的作业，也可只读查看本校其他老师的作业。'
+          : '上传作业照片，AI 批改后在卷面上直接用画笔复核'
+      }
     >
       <Card>
         <CardHeader>
@@ -151,7 +157,9 @@ export function Grading() {
         </CardContent>
       </Card>
 
-      <h2 className='mt-8 mb-3 text-lg font-semibold'>历史批改</h2>
+      <h2 className='mt-8 mb-3 text-lg font-semibold'>
+        {user?.role === 'school_admin' ? '本校历史批改' : '历史批改'}
+      </h2>
       {batches.error && (
         <p className='text-sm text-destructive'>
           无法连接批改服务：{batches.error.message}
@@ -168,6 +176,13 @@ export function Grading() {
                 </CardDescription>
               </CardHeader>
               <CardContent className='flex flex-wrap gap-2 px-4 text-xs'>
+                {user?.role === 'school_admin' && (
+                  <Badge variant='outline'>
+                    {canEditBatch(b)
+                      ? '我的作业'
+                      : `${b.owner_name || '本校老师'}的作业 · 只读`}
+                  </Badge>
+                )}
                 <Badge variant='secondary'>{b.total} 张</Badge>
                 {b.done > 0 && <Badge variant='outline'>已批改 {b.done}</Badge>}
                 {b.pending > 0 && <Badge>进行中 {b.pending}</Badge>}

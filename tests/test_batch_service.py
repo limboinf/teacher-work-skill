@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
-import batch_service
-from batch_service import BatchService
+from app import batch_service
+from app.batch_service import BatchService
 
 
 def image_bytes(fmt="PNG"):

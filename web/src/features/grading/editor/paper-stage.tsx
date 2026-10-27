@@ -41,6 +41,7 @@ import { verdictKey } from './use-editor-state'
 export type PaperStageHandle = { exportPng: () => string | null }
 
 type PaperStageProps = {
+  readOnly?: boolean
   ref?: Ref<PaperStageHandle>
   imageUrl: string
   width: number
@@ -62,9 +63,10 @@ type PaperStageProps = {
   onRemoveItems: (ids: string[]) => void
 }
 
-const PEN_SIZE = { S: 4, M: 6, L: 9 }
-const STAMP_SIZE = { S: 48, M: 72, L: 104 }
-const FONT_SIZE = { S: 30, M: 42, L: 58 }
+// size 为连续值 1–16，按线性比例映射到画笔/印章/字号（6 约等于旧的 M 档）
+const penSize = (s: number) => Math.round(s * 1.5)
+const stampSize = (s: number) => Math.round(s * 12)
+const fontSize = (s: number) => Math.round(s * 7)
 const AI_RED = '#d92d20'
 const AI_AMBER = '#d97706'
 
@@ -157,7 +159,7 @@ export function PaperStage(props: PaperStageProps) {
   const penSeen = useRef(false)
   const pendingText = useRef<TextDraft | null>(null)
 
-  const panning = settings.tool === 'hand' || spaceDown
+  const panning = props.readOnly || settings.tool === 'hand' || spaceDown
   const selectedItem = settings.tool === 'select' ? pickedItem : null
   const selectedMark = props.selectedAnswer
     ? (props.selectedAnswer.split('-').map(Number) as [number, number])
@@ -194,6 +196,7 @@ export function PaperStage(props: PaperStageProps) {
         setSpaceDown(true)
       }
       const deleting =
+        !props.readOnly &&
         (e.key === 'Delete' || e.key === 'Backspace') &&
         !textDraft &&
         !(
@@ -270,7 +273,7 @@ export function PaperStage(props: PaperStageProps) {
       setErasing(new Set())
       eraseAt(e.target)
     } else if (tool === 'stamp') {
-      const size = STAMP_SIZE[settings.size]
+      const size = stampSize(settings.size)
       const d = markPaths(
         settings.stamp,
         point[0],
@@ -298,6 +301,7 @@ export function PaperStage(props: PaperStageProps) {
   }
 
   const handlePointerMove = (e: KonvaEventObject<PointerEvent>) => {
+    if (props.readOnly) return
     if (live) {
       const points = toImagePoints(e.evt)
       setLive((prev) =>
@@ -309,6 +313,7 @@ export function PaperStage(props: PaperStageProps) {
   }
 
   const handlePointerUp = () => {
+    if (props.readOnly) return
     if (pendingText.current) {
       setTextDraft(pendingText.current)
       pendingText.current = null
@@ -317,7 +322,7 @@ export function PaperStage(props: PaperStageProps) {
       const kind = settings.tool === 'highlighter' ? 'highlighter' : 'pen'
       const d = strokePath(
         live.points,
-        penOptions(kind, PEN_SIZE[settings.size], live.simulate)
+        penOptions(kind, penSize(settings.size), live.simulate)
       )
       if (d) {
         props.onAddItem({
@@ -375,7 +380,7 @@ export function PaperStage(props: PaperStageProps) {
         y: textDraft.y,
         text: value,
         color: settings.color,
-        font_size: FONT_SIZE[settings.size],
+        font_size: fontSize(settings.size),
       })
     }
     setTextDraft(null)
@@ -398,7 +403,7 @@ export function PaperStage(props: PaperStageProps) {
     const kind = settings.tool === 'highlighter' ? 'highlighter' : 'pen'
     return strokePath(
       live.points,
-      penOptions(kind, PEN_SIZE[settings.size], live.simulate)
+      penOptions(kind, penSize(settings.size), live.simulate)
     )
   }, [live, settings.tool, settings.size])
 
@@ -553,7 +558,7 @@ export function PaperStage(props: PaperStageProps) {
             left: view.x + textDraft.x * view.scale,
             top: view.y + textDraft.y * view.scale,
             color: settings.color,
-            fontSize: FONT_SIZE[settings.size] * view.scale,
+            fontSize: fontSize(settings.size) * view.scale,
             lineHeight: 1.2,
           }}
           rows={Math.max(textDraft.value.split('\n').length, 1)}

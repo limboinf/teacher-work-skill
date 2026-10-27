@@ -2,46 +2,82 @@
 set -euo pipefail
 revision=${1:?missing revision}
 cd /opt/teacher-work-skill
+maintenance=/run/teacher-work-maintenance
+config=/etc/nginx/conf.d/teacher.conf
+lock=/var/lib/teacher-work/workbench/.worker.lock
+if ! grep -Fq 'if (-f /run/teacher-work-maintenance)' "$config"; then
+  echo 'Nginx 缺少部署停写保护，拒绝部署。' >&2
+  exit 1
+fi
 if ! systemctl is-active --quiet teacher-work-api.service; then
   echo '源码 API 服务未运行，停止部署。' >&2
   exit 1
 fi
-python3 - <<'PY'
-import json, urllib.request
-base = 'http://127.0.0.1:8765/api/batches'
-with urllib.request.urlopen(base, timeout=5) as response:
-    batches = json.load(response)
-for batch in batches:
-    with urllib.request.urlopen(base + '/' + batch['id'], timeout=5) as response:
-        if json.load(response)['running']:
-            raise SystemExit('批改任务正在运行，请任务结束后再部署。')
-PY
-previous=$(git rev-parse HEAD)
 git fetch origin "$revision"
-backup=$(mktemp /etc/teacher-work-env.XXXXXX)
-cp -p /etc/teacher-work-skill.env "$backup"
-rollback() {
-  echo '部署失败，尝试恢复先前代码及配置。' >&2
-  git checkout --detach "$previous" || true
-  install -m 600 "$backup" /etc/teacher-work-skill.env || true
-  /opt/teacher-work-venv/bin/pip install -r requirements.txt || true
-  systemctl restart teacher-work-api.service || true
-  rm -f "$backup" .env.deploy-tmp
-}
-trap rollback ERR
+touch "$maintenance"
+exec 9>>"$lock"
+if ! flock -n 9; then
+  rm -f "$maintenance"
+  echo '批改任务正在运行，请任务结束后再部署。' >&2
+  exit 1
+fi
+# 停止 API 后再放开执行锁，确保部署期间没有新写入或计费任务。
+systemctl stop teacher-work-api.service
+umask 077
+backup_dir=/var/backups/teacher-work
+mkdir -p "$backup_dir"
+stamp=$(date -u +%Y%m%dT%H%M%S)-$(git rev-parse --short HEAD)
+python3 - "$backup_dir/$stamp.sqlite3" <<'PY'
+import sqlite3, sys
+from pathlib import Path
+src = Path('/var/lib/teacher-work/workbench/batches.sqlite3')
+if src.exists():
+    with sqlite3.connect(f'file:{src}?mode=ro', uri=True) as original:
+        with sqlite3.connect(sys.argv[1]) as backup:
+            original.backup(backup)
+PY
+install -m 600 /etc/teacher-work-skill.env "$backup_dir/$stamp.env"
+# 保留运行配置，只更新 Actions 明确提供的腾讯云配置。
+python3 - <<'PY'
+from pathlib import Path
+import os, tempfile
+path = Path('/etc/teacher-work-skill.env')
+incoming = Path('.env.deploy-tmp')
+keys = {'TENCENTCLOUD_SECRET_ID', 'TENCENTCLOUD_SECRET_KEY', 'TENCENTCLOUD_REGION'}
+updates = {}
+for line in incoming.read_text().splitlines():
+    name, sep, value = line.partition('=')
+    if not sep or name not in keys or name in updates or not value:
+        raise SystemExit('部署环境变量格式无效')
+    updates[name] = value
+if set(updates) != keys:
+    raise SystemExit('部署环境变量不完整')
+lines = [line for line in path.read_text().splitlines()
+         if line.partition('=')[0].strip() not in keys]
+lines.extend(f'{name}={updates[name]}' for name in sorted(keys))
+fd, tmp = tempfile.mkstemp(prefix='.teacher-env-', dir=str(path.parent))
+try:
+    with os.fdopen(fd, 'w') as out:
+        out.write('\n'.join(lines) + '\n')
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+finally:
+    if os.path.exists(tmp): os.unlink(tmp)
+PY
+rm .env.deploy-tmp
 git checkout --detach "$revision"
 /opt/teacher-work-venv/bin/pip install -r requirements.txt
-install -m 600 .env.deploy-tmp /etc/teacher-work-skill.env
-rm .env.deploy-tmp
-systemctl restart teacher-work-api.service
+install -d -m 755 /etc/systemd/system/teacher-work-api.service.d
+install -m 644 deploy/teacher-work-api.conf /etc/systemd/system/teacher-work-api.service.d/app-path.conf
+systemctl daemon-reload
+flock -u 9
+systemctl start teacher-work-api.service
 for attempt in $(seq 1 30); do
-  if curl -fsS --max-time 3 http://127.0.0.1:8765/api/batches >/dev/null; then
-    trap - ERR
-    rm -f "$backup"
-    echo "API 已启动，版本 $revision"
+  if curl -fsS --max-time 3 http://127.0.0.1:8765/api/health >/dev/null; then
+    echo "API 已启动，版本 $revision；前端发布完成前仍保持维护状态。"
     exit 0
   fi
   sleep 2
 done
-echo 'API 启动检查失败。' >&2
-false
+echo 'API 启动失败，已保留维护状态及备份，请人工检查；不会自动回退到无鉴权版本。' >&2
+exit 1

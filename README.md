@@ -5,26 +5,35 @@
 
 当前提供 Web 批改台、批改 API 和独立命令行工具。
 
-## Web 批改台（web/ + api.py）
+## Web 批改台（web/ + app/）
 
 新的老师端 Web 界面：上传作业照片 → 腾讯云批改 → 在卷面上用画笔复核。
 
 ```bash
 # 后端：批次和结果保存在 reports/workbench/
 .venv/bin/pip install -r requirements.txt
-.venv/bin/uvicorn api:app --port 8765
+# 首次初始化平台管理员；生成的初始密码只显示一次，请妥善保存
+.venv/bin/python -m app.auth bootstrap-admin --database reports/workbench/batches.sqlite3 --username admin@example.com --name 平台管理员
+# 本地 HTTP 开发才设置此项；线上 HTTPS 不得设置
+TEACHER_INSECURE_LOCAL_COOKIE=1 .venv/bin/uvicorn app.api:app --port 8765
 # 前端：Vite 把 /api 代理到 8765
 pnpm --dir web install
 pnpm --dir web dev
 ```
 
-打开 http://localhost:5173/grading 。卷面编辑器基于 react-konva + perfect-freehand（均为 MIT）：
+打开 http://localhost:5173/login ，首次登录需修改初始密码。平台管理员可建校和以邮箱开通账号，学校管理员可管理本校老师、只读查看本校所有老师的批改，也能处理自己的作业；历史批改数据不会自动归属给新账号。
+
+如需隔离本地测试数据，可在初始化和启动 API 时统一设置 `TEACHER_WORK_DATA_DIR`，并让初始化命令的 `--database` 指向该目录下的 `batches.sqlite3`。部署到 HTTPS 时保留 Secure Cookie，反向代理需正确传递原始 Host 和协议；若源站不一致，显式配置 `TEACHER_PUBLIC_ORIGIN`。先完成管理员初始化及越权验证，再移除旧 Nginx Basic Auth；首次上线还需明确历史批次归属。
+
+卷面编辑器基于 react-konva + perfect-freehand（均为 MIT）：
 
 - **工具**：选择/改判（V）、红笔（P，支持手写笔压感）、荧光笔（H）、批改符号印章（S：对、半对、叉、圈、问号）、批语（T）、整笔橡皮（E）、抓手（空格）。
 - **改判**：点卷面上的 AI 勾叉选中，按 1/2/3 判对/错/待定，双击循环切换；右侧面板逐题改判。
 - **编辑**：撤销/重做（⌘Z / ⇧⌘Z）、⌘S 保存、Ctrl/⌘+滚轮缩放、选中笔迹后拖动或 Delete 删除。
 - **留痕**：原图不改动；老师笔迹以原图像素坐标存成独立图层；改判保留 AI 原判定 `ai_is_correct`；未保存修改自动存成本机草稿。
 - **导出**：按原图分辨率导出带批注的 PNG。
+
+本地后端测试依赖：`pip install -r requirements-dev.txt`；运行 `.venv/bin/python -m unittest discover -s tests`。
 
 ## 标准答案批改方案（尚未实现）
 
@@ -43,13 +52,13 @@ cp .env.example .env   # 然后编辑填入
 #    同时需在 https://console.cloud.tencent.com/ocr 开通 OCR 服务（按切题数计费）
 
 # 2) 批改一张作业
-python3 homework_marker.py data/一年级.jpg
+python3 -m app.homework_marker data/一年级.jpg
 
 # 多张（注意接口限频 10 张/分钟）：每张各出一份报告，另自动生成 reports/combined_<时间>/ 合并报告
-python3 homework_marker.py data/*.jpg
+python3 -m app.homework_marker data/*.jpg
 
 # 把已有报告合并成一份 HTML（读各目录 result.json，不调云端）
-python3 homework_marker.py --combine reports/一年级_* reports/初中数学*_* reports/七年级*_*
+python3 -m app.homework_marker --combine reports/一年级_* reports/初中数学*_* reports/七年级*_*
 
 # 3) 查看报告
 open reports/一年级_20261024-225103/report.html
@@ -87,7 +96,7 @@ open reports/一年级_20261024-225103/report.html
 ## 工作原理
 
 ```
-homework_marker.py
+app/homework_marker.py
   │  图片 -> Base64（≤10MB，建议 ≥600x800）
   ├─ SubmitQuestionMarkAgentJob ──> JobId（+ QuestionCount 计费题数）
   ├─ DescribeQuestionMarkAgentJob ─ 每 3s 轮询 JobStatus: WAIT/RUN -> DONE/FAIL

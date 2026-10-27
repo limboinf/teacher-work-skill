@@ -22,8 +22,8 @@ export default defineConfig({
     },
   },
   server: {
-    // 批改后端：仓库根目录的 api.py（uvicorn，8765 端口）
-    proxy: { '/api': process.env.API_URL ?? 'http://127.0.0.1:8765' },
+    // 批改后端：app/api.py（uvicorn，8765 端口）
+    proxy: { '/api': { target: process.env.API_URL ?? 'http://127.0.0.1:8765', changeOrigin: false } },
   },
   test: {
     silent: 'passed-only',

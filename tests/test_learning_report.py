@@ -2,8 +2,8 @@ import copy
 import json
 import unittest
 
-from learning_report import build_learning_report, learning_report_html, learning_report_markdown
-from rich_text import markdown_html
+from app.learning_report import build_learning_report, learning_report_html, learning_report_markdown
+from app.rich_text import markdown_html
 
 
 def answer(value, **fields):

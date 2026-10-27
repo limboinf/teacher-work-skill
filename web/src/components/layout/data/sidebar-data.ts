@@ -11,11 +11,13 @@ import {
   NotebookPen,
   Palette,
   Settings,
+  ShieldCheck,
   TrendingUp,
   UserCog,
   Users,
 } from 'lucide-react'
-import { type SidebarData } from '../types'
+import { type AuthUser } from '@/stores/auth-store'
+import { type NavGroup, type SidebarData } from '../types'
 
 export const sidebarData: SidebarData = {
   user: {
@@ -75,4 +77,22 @@ export const sidebarData: SidebarData = {
       ],
     },
   ],
+}
+
+export function navGroupsFor(user: AuthUser | null): NavGroup[] {
+  if (!user) return []
+  const management: NavGroup = {
+    title: '账号管理',
+    items: [
+      {
+        title: user.role === 'platform_admin' ? '学校与账号' : '本校账号管理',
+        url: '/admin',
+        icon: ShieldCheck,
+      },
+    ],
+  }
+  if (user.role === 'platform_admin') return [management]
+  return user.role === 'school_admin'
+    ? [...sidebarData.navGroups, management]
+    : sidebarData.navGroups
 }

@@ -1,6 +1,6 @@
 import unittest
 
-from rich_text import math_assets, math_markdown, markdown_html
+from app.rich_text import math_assets, math_markdown, markdown_html
 
 
 class MathMarkdownTests(unittest.TestCase):

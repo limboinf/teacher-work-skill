@@ -7,6 +7,7 @@ import {
   HelpCircle,
   MousePointer2,
   PenLine,
+  Pipette,
   Stamp,
   Type,
   X,
@@ -50,6 +51,15 @@ const colors = [
   { value: '#16a34a', label: '绿' },
   { value: '#111827', label: '黑' },
   { value: '#f59e0b', label: '黄（荧光）' },
+]
+
+// 粗度滑杆范围；S/M/L 为快捷档位，点击即跳到对应值
+const SIZE_MIN = 1
+const SIZE_MAX = 16
+const sizePresets = [
+  { value: 4, label: '细（S）', dot: 4 },
+  { value: 6, label: '中（M）', dot: 7 },
+  { value: 9, label: '粗（L）', dot: 11 },
 ]
 
 type ToolbarProps = {
@@ -147,23 +157,67 @@ export function Toolbar({ settings, onChange }: ToolbarProps) {
         </Tooltip>
       ))}
 
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <label
+            aria-label='自定义颜色'
+            className={cn(
+              'relative flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+              !colors.some((c) => c.value === settings.color) &&
+                'ring-2 ring-ring ring-offset-2 ring-offset-background'
+            )}
+          >
+            <Pipette className='size-4' />
+            <input
+              type='color'
+              value={settings.color}
+              onChange={(e) => set({ color: e.target.value })}
+              className='absolute inset-0 cursor-pointer opacity-0'
+            />
+          </label>
+        </TooltipTrigger>
+        <TooltipContent side='right'>自定义颜色</TooltipContent>
+      </Tooltip>
+
       <Separator className='my-1 w-8' />
-      {(['S', 'M', 'L'] as const).map((size) => (
-        <ToolButton
-          key={size}
-          active={settings.size === size}
-          label={{ S: '细', M: '中', L: '粗' }[size]}
-          onClick={() => set({ size })}
-        >
-          <span
-            className='rounded-full bg-current'
-            style={{
-              width: { S: 4, M: 7, L: 11 }[size],
-              height: { S: 4, M: 7, L: 11 }[size],
-            }}
-          />
-        </ToolButton>
+      {sizePresets.map(({ value, label, dot }) => (
+        <Tooltip key={value}>
+          <TooltipTrigger asChild>
+            <button
+              onClick={() => set({ size: value })}
+              aria-label={label}
+              className={cn(
+                'flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
+                settings.size === value && 'bg-accent text-foreground'
+              )}
+            >
+              <span
+                className='rounded-full bg-current'
+                style={{ width: dot, height: dot }}
+              />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side='right'>{label}</TooltipContent>
+        </Tooltip>
       ))}
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <div className='flex h-24 items-center justify-center'>
+            <input
+              type='range'
+              min={SIZE_MIN}
+              max={SIZE_MAX}
+              step={1}
+              value={settings.size}
+              onChange={(e) => set({ size: Number(e.target.value) })}
+              aria-label={`笔画粗细（当前 ${settings.size}）`}
+              className='h-20 w-6 cursor-pointer accent-primary [writing-mode:vertical-lr] [direction:rtl]'
+            />
+          </div>
+        </TooltipTrigger>
+        <TooltipContent side='right'>粗细：{settings.size}</TooltipContent>
+      </Tooltip>
     </div>
   )
 }

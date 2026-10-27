@@ -1,3 +1,5 @@
+import { School } from 'lucide-react'
+import { useAuthStore } from '@/stores/auth-store'
 import { useLayout } from '@/context/layout-provider'
 import {
   Sidebar,
@@ -6,30 +8,42 @@ import {
   SidebarHeader,
   SidebarRail,
 } from '@/components/ui/sidebar'
-// import { AppTitle } from './app-title'
-import { sidebarData } from './data/sidebar-data'
+import { navGroupsFor } from './data/sidebar-data'
 import { NavGroup } from './nav-group'
 import { NavUser } from './nav-user'
-import { TeamSwitcher } from './team-switcher'
 
 export function AppSidebar() {
   const { collapsible, variant } = useLayout()
+  const user = useAuthStore((s) => s.auth.user)
+  const groups = navGroupsFor(user)
   return (
     <Sidebar collapsible={collapsible} variant={variant}>
       <SidebarHeader>
-        <TeamSwitcher teams={sidebarData.teams} />
-
-        {/* Replace <TeamSwitch /> with the following <AppTitle />
-         /* if you want to use the normal app title instead of TeamSwitch dropdown */}
-        {/* <AppTitle /> */}
+        <div className='flex items-center gap-3 p-2'>
+          <School className='size-7 shrink-0 text-primary' />
+          <div className='min-w-0 group-data-[collapsible=icon]:hidden'>
+            <p className='truncate font-semibold'>
+              {user?.school_name ?? '平台管理'}
+            </p>
+            <p className='text-xs text-muted-foreground'>
+              {user?.role === 'platform_admin' ? '平台管理' : '教师工作台'}
+            </p>
+          </div>
+        </div>
       </SidebarHeader>
       <SidebarContent>
-        {sidebarData.navGroups.map((props) => (
+        {groups.map((props) => (
           <NavGroup key={props.title} {...props} />
         ))}
       </SidebarContent>
       <SidebarFooter>
-        <NavUser user={sidebarData.user} />
+        <NavUser
+          user={{
+            name: user?.display_name ?? '',
+            email: user?.username ?? '',
+            avatar: '',
+          }}
+        />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

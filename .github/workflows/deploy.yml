@@ -69,3 +69,6 @@ jobs:
           ssh -i ~/.ssh/teacher_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" bash -s -- "$GITHUB_SHA" < deploy/server-deploy.sh
       - name: 发布前端入口
         run: python deploy/upload_oss.py index
+      - name: 完成切换
+        run: |
+          ssh -i ~/.ssh/teacher_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" 'curl -fsS --max-time 3 http://127.0.0.1:8765/api/health >/dev/null && rm -f /run/teacher-work-maintenance'

@@ -1,37 +1,52 @@
-import { useNavigate, useLocation } from '@tanstack/react-router'
-import { useAuthStore } from '@/stores/auth-store'
+import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import { toast } from 'sonner'
+import {
+  announceAuthChange,
+  clearPrivateDrafts,
+  useAuthStore,
+} from '@/stores/auth-store'
+import { authApi } from '@/lib/api'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 
-interface SignOutDialogProps {
+export function SignOutDialog({
+  open,
+  onOpenChange,
+}: {
   open: boolean
   onOpenChange: (open: boolean) => void
-}
-
-export function SignOutDialog({ open, onOpenChange }: SignOutDialogProps) {
+}) {
   const navigate = useNavigate()
-  const location = useLocation()
-  const { auth } = useAuthStore()
-
-  const handleSignOut = () => {
-    auth.reset()
-    // Preserve current location for redirect after sign-in
-    const currentPath = location.href
-    navigate({
-      to: '/sign-in',
-      search: { redirect: currentPath },
-      replace: true,
-    })
-  }
-
+  const queryClient = useQueryClient()
+  const [busy, setBusy] = useState(false)
   return (
     <ConfirmDialog
       open={open}
       onOpenChange={onOpenChange}
-      title='Sign out'
-      desc='Are you sure you want to sign out? You will need to sign in again to access your account.'
-      confirmText='Sign out'
+      title='退出登录'
+      desc='退出会清除这台设备上未保存的批改草稿，请先保存需要保留的修改。'
+      confirmText={busy ? '正在退出…' : '退出登录'}
       destructive
-      handleConfirm={handleSignOut}
+      disabled={busy}
+      handleConfirm={async () => {
+        setBusy(true)
+        try {
+          await authApi.logout()
+          queryClient.clear()
+          clearPrivateDrafts()
+          useAuthStore.getState().auth.reset()
+          announceAuthChange()
+          onOpenChange(false)
+          await navigate({ to: '/login', replace: true })
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : '退出失败，请重试'
+          )
+        } finally {
+          setBusy(false)
+        }
+      }}
       className='sm:max-w-sm'
     />
   )

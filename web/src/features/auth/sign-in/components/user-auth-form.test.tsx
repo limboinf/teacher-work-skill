@@ -1,133 +1,149 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, type RenderResult } from 'vitest-browser-react'
-import { type Locator, userEvent } from 'vitest/browser'
+import { render } from 'vitest-browser-react'
+import { userEvent } from 'vitest/browser'
+import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 import { UserAuthForm } from './user-auth-form'
 
-const FORM_MESSAGES = {
-  emailEmpty: 'Please enter your email.',
-  passwordEmpty: 'Please enter your password.',
-  passwordShort: 'Password must be at least 7 characters long.',
-} as const
-
 const navigate = vi.fn()
-const setUserMock = vi.fn()
-const setAccessTokenMock = vi.fn()
-
-vi.mock('@/stores/auth-store', () => ({
-  useAuthStore: () => ({
-    auth: {
-      setUser: setUserMock,
-      setAccessToken: setAccessTokenMock,
-    },
-  }),
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  useNavigate: () => navigate,
 }))
+const user: AuthUser = {
+  id: 'u1',
+  username: 'teacher1',
+  display_name: '李老师',
+  role: 'teacher',
+  school_id: 's1',
+  school_name: '第一学校',
+  must_change_password: true,
+}
+const renderForm = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <UserAuthForm />
+    </QueryClientProvider>
+  )
 
-vi.mock('@tanstack/react-router', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@tanstack/react-router')>()
-  return {
-    ...actual,
-    useNavigate: () => navigate,
-    Link: ({
-      children,
-      to,
-      className,
-      ...rest
-    }: {
-      children?: React.ReactNode
-      to: string
-      className?: string
-    }) => (
-      <a href={to} className={className} {...rest}>
-        {children}
-      </a>
-    ),
-  }
-})
-
-vi.mock('@/lib/utils', async (orig) => ({
-  ...(await orig()),
-  sleep: vi.fn(() => Promise.resolve()),
-}))
-
-describe('UserAuthForm', () => {
-  describe('Rendering without redirectTo', () => {
-    let screen: RenderResult
-    let emailInput: Locator
-    let passwordInput: Locator
-    let signInButton: Locator
-    let forgotPasswordLink: Locator
-
-    beforeEach(async () => {
-      vi.clearAllMocks()
-      screen = await render(<UserAuthForm />)
-      emailInput = screen.getByRole('textbox', { name: /^Email$/i })
-      passwordInput = screen.getByLabelText(/^Password$/i)
-      signInButton = screen.getByRole('button', { name: /^Sign in$/i })
-      forgotPasswordLink = screen.getByText(/^Forgot password\?$/i)
-    })
-
-    it('renders fields, submit button, and forgot password link', async () => {
-      await expect.element(emailInput).toBeInTheDocument()
-      await expect.element(passwordInput).toBeInTheDocument()
-      await expect.element(signInButton).toBeInTheDocument()
-      await expect.element(forgotPasswordLink).toBeInTheDocument()
-    })
-
-    it('shows validation messages when submitting empty form', async () => {
-      await userEvent.click(signInButton)
-
-      await expect
-        .element(screen.getByText(FORM_MESSAGES.emailEmpty))
-        .toBeInTheDocument()
-      await expect
-        .element(screen.getByText(FORM_MESSAGES.passwordEmpty))
-        .toBeInTheDocument()
-    })
-
-    it('authenticates and navigates to default route on success', async () => {
-      await userEvent.fill(emailInput, 'a@b.com')
-      await userEvent.fill(passwordInput, '1234567')
-
-      await userEvent.click(signInButton)
-
-      await vi.waitFor(() => expect(setUserMock).toHaveBeenCalledOnce())
-      expect(setUserMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          email: 'a@b.com',
-          accountNo: expect.any(String),
-          role: expect.any(Array),
-          exp: expect.any(Number),
-        })
-      )
-      expect(setAccessTokenMock).toHaveBeenCalledOnce()
-      expect(setAccessTokenMock).toHaveBeenCalledWith('mock-access-token')
-
-      await vi.waitFor(() =>
-        expect(navigate).toHaveBeenCalledWith({ to: '/', replace: true })
-      )
-    })
-  })
-
-  it('navigates to redirectTo when provided', async () => {
+describe('Teacher login', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
     vi.clearAllMocks()
-
-    const { getByRole, getByLabelText } = await render(
-      <UserAuthForm redirectTo='/settings' />
+    useAuthStore.getState().auth.reset()
+  })
+  it('signs in using the server session and forces initial password change', async () => {
+    const fetcher = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(
+        new Response(JSON.stringify({ user, csrf_token: 'csrf1' }))
+      )
+    const screen = await renderForm()
+    await userEvent.fill(
+      screen.getByLabelText('邮箱地址'),
+      'teacher@example.com'
     )
-
-    await userEvent.fill(getByRole('textbox', { name: /Email/i }), 'a@b.com')
-    await userEvent.fill(getByLabelText('Password'), '1234567')
-
-    await userEvent.click(getByRole('button', { name: /Sign in/i }))
-
-    await vi.waitFor(() => expect(setUserMock).toHaveBeenCalledOnce())
-    expect(setAccessTokenMock).toHaveBeenCalledOnce()
-
+    await userEvent.fill(
+      screen.getByLabelText('密码', { exact: true }),
+      'initial-password'
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: '登录', exact: true })
+    )
     await vi.waitFor(() =>
       expect(navigate).toHaveBeenCalledWith({
-        to: '/settings',
+        to: '/change-password',
         replace: true,
       })
     )
+    expect(fetcher).toHaveBeenCalledWith(
+      '/api/auth/login',
+      expect.objectContaining({
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({
+          username: 'teacher@example.com',
+          password: 'initial-password',
+        }),
+      })
+    )
+    expect(useAuthStore.getState().auth.csrfToken).toBe('csrf1')
+  })
+  it.each([
+    ['school_admin', '/grading'],
+    ['platform_admin', '/admin'],
+    ['teacher', '/grading'],
+  ] as const)('opens the correct home after %s signs in', async (role, to) => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          user: { ...user, role, must_change_password: false },
+          csrf_token: 'csrf1',
+        })
+      )
+    )
+    const screen = await renderForm()
+    await userEvent.fill(screen.getByLabelText('邮箱地址'), 'teacher1')
+    await userEvent.fill(
+      screen.getByLabelText('密码', { exact: true }),
+      'password'
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: '登录', exact: true })
+    )
+    await vi.waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith({ to, replace: true })
+    )
+  })
+  it('allows an existing non-email username through the login form', async () => {
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ detail: '账号或密码错误' }), {
+        status: 401,
+      })
+    )
+    const screen = await renderForm()
+    const username = screen.getByLabelText('邮箱地址')
+    await expect.element(username).toHaveAttribute('type', 'text')
+    await userEvent.fill(username, 'admin')
+    await userEvent.fill(
+      screen.getByLabelText('密码', { exact: true }),
+      'legacy-password'
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: '登录', exact: true })
+    )
+    await expect
+      .element(screen.getByRole('alert'))
+      .toHaveTextContent('账号或密码错误')
+    expect(fetcher).toHaveBeenCalledWith(
+      '/api/auth/login',
+      expect.objectContaining({
+        body: JSON.stringify({
+          username: 'admin',
+          password: 'legacy-password',
+        }),
+      })
+    )
+  })
+  it('shows server error and does not set a session for invalid credentials', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ detail: '账号或密码错误' }), {
+        status: 401,
+      })
+    )
+    const screen = await renderForm()
+    await userEvent.fill(screen.getByLabelText('邮箱地址'), 'teacher1')
+    await userEvent.fill(
+      screen.getByLabelText('密码', { exact: true }),
+      'bad-password'
+    )
+    await userEvent.click(
+      screen.getByRole('button', { name: '登录', exact: true })
+    )
+    await expect
+      .element(screen.getByRole('alert'))
+      .toHaveTextContent('账号或密码错误')
+    expect(useAuthStore.getState().auth.user).toBeNull()
+    expect(navigate).not.toHaveBeenCalled()
   })
 })

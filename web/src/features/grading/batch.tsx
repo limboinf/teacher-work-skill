@@ -18,7 +18,14 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { ThemeSwitch } from '@/components/theme-switch'
-import { type PageInfo, gradingApi, inProgress, pageStatusLabel } from './api'
+import {
+  type PageInfo,
+  canEditBatch,
+  gradingApi,
+  gradingKey,
+  inProgress,
+  pageStatusLabel,
+} from './api'
 import { PaperEditor } from './editor/paper-editor'
 import { GradingProgress } from './progress'
 
@@ -32,13 +39,14 @@ export function GradingBatch({
   const navigate = useNavigate()
   useFocusMode()
   const { data: batch, error } = useQuery({
-    queryKey: ['grading', 'batch', batchId],
+    queryKey: gradingKey('batch', batchId),
     queryFn: () => gradingApi.getBatch(batchId),
     // 批改进行中时轮询进度，完成后停止
     refetchInterval: (query) =>
       query.state.data?.pages.some((p) => inProgress(p.status)) ? 3000 : false,
   })
 
+  const readOnly = !canEditBatch(batch)
   const pages = batch?.pages ?? []
   const current =
     pages.find((p) => p.id === pageId) ??
@@ -64,6 +72,11 @@ export function GradingBatch({
         {batch && (
           <span className='text-sm text-muted-foreground'>
             {batch.done}/{batch.total} 已批改
+          </span>
+        )}
+        {batch && readOnly && (
+          <span className='text-sm text-muted-foreground'>
+            {batch.owner_name || '本校老师'}的作业 · 只读
           </span>
         )}
         <div className='ms-auto flex items-center gap-2'>
@@ -95,12 +108,17 @@ export function GradingBatch({
           )}
           <div className='min-w-0 flex-1'>
             {current && current.status === 'done' ? (
-              <PaperEditor key={current.id} pageId={current.id} />
+              <PaperEditor
+                key={`${current.id}-${readOnly}`}
+                pageId={current.id}
+                readOnly={readOnly}
+              />
             ) : current ? (
               <PageStatus
                 page={current}
                 batchId={batchId}
                 etaSeconds={batch?.eta_seconds}
+                readOnly={readOnly}
               />
             ) : (
               <div className='flex h-full items-center justify-center text-muted-foreground'>
@@ -171,17 +189,20 @@ function PageStatus({
   page,
   batchId,
   etaSeconds,
+  readOnly,
 }: {
   page: PageInfo
   batchId: string
   etaSeconds?: number
+  readOnly: boolean
 }) {
   const queryClient = useQueryClient()
   const retry = async (allowResubmit: boolean) => {
+    if (readOnly) return
     try {
       await gradingApi.retryPage(page.id, allowResubmit)
       await queryClient.invalidateQueries({
-        queryKey: ['grading', 'batch', batchId],
+        queryKey: gradingKey('batch', batchId),
       })
     } catch (e) {
       toast.error(e instanceof Error ? e.message : '重试失败')
@@ -200,16 +221,17 @@ function PageStatus({
         <p className='max-w-md text-sm text-muted-foreground'>{page.error}</p>
       )}
       <div className='flex gap-2'>
-        {page.status === 'timeout' && (
+        {!readOnly && page.status === 'timeout' && (
           <Button onClick={() => retry(false)}>
             <RotateCcw /> 继续查询（不重复计费）
           </Button>
         )}
-        {(page.status === 'failed' || page.status === 'uncertain') && (
-          <Button variant='outline' onClick={() => retry(true)}>
-            <RotateCcw /> 重新提交（会再次计费）
-          </Button>
-        )}
+        {!readOnly &&
+          (page.status === 'failed' || page.status === 'uncertain') && (
+            <Button variant='outline' onClick={() => retry(true)}>
+              <RotateCcw /> 重新提交（会再次计费）
+            </Button>
+          )}
       </div>
     </div>
   )

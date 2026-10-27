@@ -6,6 +6,7 @@ import { type MarkPlacement, type Question } from '../api'
 import { verdictKey } from './use-editor-state'
 
 type QuestionPanelProps = {
+  readOnly?: boolean
   questions: Question[]
   verdictOf: (questionIndex: number, answerIndex: number) => boolean | null
   markOf: (questionIndex: number, answerIndex: number) => MarkPlacement
@@ -53,6 +54,7 @@ const options = [
 ] as const
 
 export function QuestionPanel({
+  readOnly = false,
   questions,
   verdictOf,
   markOf,
@@ -73,7 +75,9 @@ export function QuestionPanel({
   if (!questions.length) {
     return (
       <p className='p-4 text-sm text-muted-foreground'>
-        云端没有切出题目，可直接用画笔在卷面批改。
+        {readOnly
+          ? '云端没有切出题目，请查看卷面。'
+          : '云端没有切出题目，可直接用画笔在卷面批改。'}
       </p>
     )
   }
@@ -84,9 +88,9 @@ export function QuestionPanel({
         <div className='flex gap-2 rounded-lg bg-muted/60 p-2.5 text-xs leading-relaxed text-muted-foreground'>
           <Info className='mt-0.5 size-3.5 shrink-0' />
           <span>
-            每处作答默认采用 AI 的判定，你点“对 / 错 /
-            待定”就是最终结论，卷面勾叉会同步变化。
-            卷面上的勾叉可以直接拖动或隐藏。
+            {readOnly
+              ? '当前为只读查看，展示老师已保存的批改结果。'
+              : '每处作答默认采用 AI 的判定，你点“对 / 错 / 待定”就是最终结论，卷面勾叉会同步变化。卷面上的勾叉可以直接拖动或隐藏。'}
           </span>
         </div>
 
@@ -157,33 +161,37 @@ export function QuestionPanel({
                     </span>
                   </div>
 
-                  <div className='grid grid-cols-3 gap-1'>
-                    {options.map(({ value: v, label, icon: Icon, on }) => (
-                      <button
-                        key={label}
-                        aria-pressed={value === v}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onSetVerdict(qi, ai, v)
-                        }}
-                        className={cn(
-                          'flex h-7 items-center justify-center gap-1 rounded-md border text-xs transition-colors',
-                          value === v
-                            ? on
-                            : 'text-muted-foreground hover:bg-accent'
-                        )}
-                      >
-                        <Icon className='size-3.5' />
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+                  {readOnly ? (
+                    <p className='text-xs'>最终判定：{verdictText(value)}</p>
+                  ) : (
+                    <div className='grid grid-cols-3 gap-1'>
+                      {options.map(({ value: v, label, icon: Icon, on }) => (
+                        <button
+                          key={label}
+                          aria-pressed={value === v}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onSetVerdict(qi, ai, v)
+                          }}
+                          className={cn(
+                            'flex h-7 items-center justify-center gap-1 rounded-md border text-xs transition-colors',
+                            value === v
+                              ? on
+                              : 'text-muted-foreground hover:bg-accent'
+                          )}
+                        >
+                          <Icon className='size-3.5' />
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {!a.box.length ? (
                     <p className='text-xs text-amber-600'>
                       云端未返回位置，卷面上不画勾叉
                     </p>
-                  ) : mark.hidden ? (
+                  ) : mark.hidden && !readOnly ? (
                     <button
                       className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground'
                       onClick={(e) => {

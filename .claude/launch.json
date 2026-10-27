@@ -18,7 +18,7 @@
       "name": "api",
       "runtimeExecutable": ".venv/bin/uvicorn",
       "runtimeArgs": [
-        "api:app",
+        "app.api:app",
         "--host",
         "127.0.0.1",
         "--port",
@@ -31,7 +31,7 @@
       "name": "api-8766",
       "runtimeExecutable": ".venv/bin/uvicorn",
       "runtimeArgs": [
-        "api:app",
+        "app.api:app",
         "--host",
         "127.0.0.1",
         "--port",

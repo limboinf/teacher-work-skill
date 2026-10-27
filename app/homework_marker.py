@@ -6,7 +6,7 @@
 用法:
     export TENCENTCLOUD_SECRET_ID=AKIDxxxxxx
     export TENCENTCLOUD_SECRET_KEY=xxxxxx
-    python3 homework_marker.py data/一年级.jpg [更多图片...]
+    python3 -m app.homework_marker data/一年级.jpg [更多图片...]
 
 流程（对应腾讯云两个异步接口）:
     1. SubmitQuestionMarkAgentJob  提交图片 -> JobId（计费发生在提交后）
@@ -27,7 +27,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from rich_text import markdown_html, math_assets
+from .rich_text import markdown_html, math_assets
 
 REGION_DEFAULT = "ap-guangzhou"
 POLL_INTERVAL = 3.0          # 轮询间隔（秒）

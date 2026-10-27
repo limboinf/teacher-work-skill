@@ -10,7 +10,7 @@ from markdown_it import MarkdownIt
 from mdit_py_plugins.dollarmath import dollarmath_plugin
 
 
-ASSETS = Path(__file__).resolve().parent / "assets" / "katex"
+ASSETS = Path(__file__).resolve().parent.parent / "assets" / "katex"
 
 
 def math_markdown(text):

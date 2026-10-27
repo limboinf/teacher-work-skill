@@ -5,8 +5,8 @@ import unittest
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
-from homework_marker import render_report_html
-from report_exports import export_marked_images
+from app.homework_marker import render_report_html
+from app.report_exports import export_marked_images
 
 
 PAGE_WIDTH = 400

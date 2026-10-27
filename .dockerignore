@@ -1,11 +1,11 @@
 *
-!api.py
-!batch_service.py
-!homework_marker.py
-!annotations.py
-!rich_text.py
+!app/
+!app/**
 !assets/
 !assets/**
 !deploy/
 !deploy/Dockerfile
 !deploy/requirements-api.txt
+
+app/**/__pycache__
+app/**/*.pyc

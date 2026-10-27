@@ -8,8 +8,17 @@ import {
 } from '@tanstack/react-query'
 import { RouterProvider, createRouter } from '@tanstack/react-router'
 import { toast } from 'sonner'
-import { useAuthStore } from '@/stores/auth-store'
+import {
+  clearPrivateDrafts,
+  identityKey,
+  useAuthStore,
+} from '@/stores/auth-store'
+import { ApiError } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
+import { useAssignments } from '@/features/assignments/store'
+import { useAssistant } from '@/features/assistant/store'
+import { useAttendance } from '@/features/attendance/store'
+import { useRoster } from '@/features/students/store'
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
 import { ThemeProvider } from './context/theme-provider'
@@ -29,8 +38,9 @@ const queryClient = new QueryClient({
         if (failureCount > 3 && import.meta.env.PROD) return false
 
         return !(
-          error instanceof AxiosError &&
-          [401, 403].includes(error.response?.status ?? 0)
+          (error instanceof ApiError && [401, 403].includes(error.status)) ||
+          (error instanceof AxiosError &&
+            [401, 403].includes(error.response?.status ?? 0))
         )
       },
       refetchOnWindowFocus: import.meta.env.PROD,
@@ -54,8 +64,7 @@ const queryClient = new QueryClient({
         if (error.response?.status === 401) {
           toast.error('Session expired!')
           useAuthStore.getState().auth.reset()
-          const redirect = `${router.history.location.href}`
-          router.navigate({ to: '/sign-in', search: { redirect } })
+          router.navigate({ to: '/login' })
         }
         if (error.response?.status === 500) {
           toast.error('Internal Server Error!')
@@ -78,6 +87,28 @@ const router = createRouter({
   context: { queryClient },
   defaultPreload: 'intent',
   defaultPreloadStaleTime: 0,
+})
+
+// 身份边界变化时丢弃内存数据，避免共享电脑上看到上个账号的草稿。
+useAuthStore.subscribe((state, previous) => {
+  if (identityKey(state.auth.user) === identityKey(previous.auth.user)) return
+  queryClient.clear()
+  if (previous.auth.user) clearPrivateDrafts()
+  for (const message of useAssistant.getState().messages) {
+    message.images.forEach((url) => URL.revokeObjectURL(url))
+  }
+  useAssistant.setState(useAssistant.getInitialState())
+  useAssignments.setState(useAssignments.getInitialState())
+  useAttendance.setState(useAttendance.getInitialState())
+  useRoster.setState(useRoster.getInitialState())
+})
+window.addEventListener('storage', (event) => {
+  if (event.key !== 'teacher-auth-event') return
+  useAuthStore.getState().auth.reset()
+  void router.navigate({ to: '/login', replace: true })
+})
+window.addEventListener('auth-expired', () => {
+  void router.navigate({ to: '/login', replace: true })
 })
 
 // Register the router instance for type safety

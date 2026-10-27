@@ -1,3 +1,8 @@
+import { identityKey, useAuthStore } from '@/stores/auth-store'
+import { request, json } from '@/lib/api'
+
+export { ApiError } from '@/lib/api'
+
 // 批改后端（api.py）的类型与请求；字段与 BatchService 的持久化结构一一对应。
 
 export type PageStatus =
@@ -10,6 +15,9 @@ export type PageStatus =
   | 'uncertain'
 
 export type BatchSummary = {
+  owner_user_id: string
+  owner_name: string
+  can_edit: boolean
   id: string
   title: string
   created_at: string
@@ -119,32 +127,11 @@ export type MarkChange = MarkPlacement & {
   answer_index: number
 }
 
-export class ApiError extends Error {
-  constructor(
-    message: string,
-    readonly status: number
-  ) {
-    super(message)
-  }
-}
-
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, init)
-  if (!response.ok) {
-    const body = await response.json().catch(() => null)
-    throw new ApiError(
-      body?.detail ?? `请求失败（${response.status}）`,
-      response.status
-    )
-  }
-  return response.json() as Promise<T>
-}
-
-const json = (method: string, body: unknown): RequestInit => ({
-  method,
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify(body),
-})
+export const gradingKey = (...parts: string[]) => [
+  'grading',
+  identityKey(useAuthStore.getState().auth.user),
+  ...parts,
+]
 
 export const gradingApi = {
   listBatches: () => request<BatchSummary[]>('/api/batches'),
@@ -194,4 +181,17 @@ export const pageStatusLabel: Record<PageStatus, string> = {
   done: '已批改',
   failed: '批改失败',
   uncertain: '提交状态未知',
+}
+
+// 缺少归属时保持只读，避免旧响应或未载入状态意外开放编辑。
+export const canEditBatch = (
+  batch: Pick<BatchSummary, 'owner_user_id' | 'can_edit'> | undefined
+) => {
+  const user = useAuthStore.getState().auth.user
+  return (
+    !!user &&
+    user.role !== 'platform_admin' &&
+    batch?.can_edit === true &&
+    batch.owner_user_id === user.id
+  )
 }

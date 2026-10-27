@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from homework_marker import render_report_html
-from report_exports import answer_rows, export_marked_images, knowledge_summary, zip_marked_images
+from app.homework_marker import render_report_html
+from app.report_exports import answer_rows, export_marked_images, knowledge_summary, zip_marked_images
 
 
 ROOT = Path(__file__).resolve().parents[1]

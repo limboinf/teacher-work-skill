@@ -4,7 +4,7 @@ import re
 import string
 from html import escape
 
-from rich_text import markdown_html, math_assets, math_markdown
+from .rich_text import markdown_html, math_assets, math_markdown
 
 
 SCOPE = "仅反映本次作业，不代表长期掌握能力；知识点标签、识别文本和解析由 AI 提供，需由老师复核。"

@@ -1,4 +1,5 @@
 import { Outlet } from '@tanstack/react-router'
+import { identityKey, useAuthStore } from '@/stores/auth-store'
 import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
 import { LayoutProvider } from '@/context/layout-provider'
@@ -13,9 +14,10 @@ type AuthenticatedLayoutProps = {
 }
 
 export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
+  const user = useAuthStore((s) => s.auth.user)
   const defaultOpen = getCookie('sidebar_state') !== 'false'
   return (
-    <SearchProvider>
+    <SearchProvider key={identityKey(user)}>
       <LayoutProvider>
         <SidebarProvider defaultOpen={defaultOpen}>
           <SkipToMain />
@@ -36,7 +38,7 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
           >
             {children ?? <Outlet />}
           </SidebarInset>
-          <AssistantPanel />
+          {user && user.role !== 'platform_admin' && <AssistantPanel />}
         </SidebarProvider>
       </LayoutProvider>
     </SearchProvider>

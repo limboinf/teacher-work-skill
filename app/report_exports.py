@@ -5,7 +5,7 @@ import re
 import zipfile
 from collections import Counter
 
-from homework_marker import latex_to_text, render_report_html
+from .homework_marker import latex_to_text, render_report_html
 
 
 def answer_rows(result, *, plain_text=True):

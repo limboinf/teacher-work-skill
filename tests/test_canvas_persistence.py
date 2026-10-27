@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from batch_service import BatchService
+from app.batch_service import BatchService
 
 
 def sample_result():

@@ -10,6 +10,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { identityKey, useAuthStore } from '@/stores/auth-store'
 import { printImage } from '@/lib/print'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -28,6 +29,7 @@ import {
   type MarkPlacement,
   type PageResult,
   gradingApi,
+  gradingKey,
 } from '../api'
 import { PaperStage, type PaperStageHandle } from './paper-stage'
 import { QuestionPanel } from './question-panel'
@@ -35,9 +37,15 @@ import { Toolbar } from './toolbar'
 import { type ToolSettings, toolShortcuts } from './tools'
 import { type Snapshot, useEditorState, verdictKey } from './use-editor-state'
 
-export function PaperEditor({ pageId }: { pageId: string }) {
+export function PaperEditor({
+  pageId,
+  readOnly = false,
+}: {
+  pageId: string
+  readOnly?: boolean
+}) {
   const { data, error, isLoading } = useQuery({
-    queryKey: ['grading', 'result', pageId],
+    queryKey: gradingKey('result', pageId),
     queryFn: () => gradingApi.getResult(pageId),
   })
 
@@ -56,11 +64,46 @@ export function PaperEditor({ pageId }: { pageId: string }) {
     )
   }
   // 版本变化即重建编辑器，撤销栈只属于一个已保存版本
-  return <EditorSession key={`${pageId}-${data.revision}`} result={data} />
+  return (
+    <EditorSession
+      key={`${pageId}-${data.revision}`}
+      result={data}
+      readOnly={readOnly}
+    />
+  )
 }
 
 const draftKey = (pageId: string, revision: number) =>
-  `grading-draft:${pageId}:${revision}`
+  `grading-draft:${identityKey(useAuthStore.getState().auth.user)}:${pageId}:${revision}`
+
+const defaultSettings: ToolSettings = {
+  tool: 'select',
+  color: '#d92d20',
+  size: 6,
+  stamp: 'check',
+}
+
+const SETTINGS_KEY = 'grading-toolbar-settings'
+
+// 只持久化颜色和粗度，工具/印章每次进入都回到安全默认
+function readSettings(): ToolSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY)
+    if (!raw) return defaultSettings
+    const saved = JSON.parse(raw) as Partial<ToolSettings>
+    return {
+      ...defaultSettings,
+      color:
+        typeof saved.color === 'string' ? saved.color : defaultSettings.color,
+      size:
+        typeof saved.size === 'number' && saved.size >= 1 && saved.size <= 16
+          ? saved.size
+          : defaultSettings.size,
+    }
+  } catch {
+    return defaultSettings
+  }
+}
 
 function readDraft(key: string): Snapshot | null {
   try {
@@ -78,7 +121,13 @@ function readDraft(key: string): Snapshot | null {
   }
 }
 
-function EditorSession({ result }: { result: PageResult }) {
+function EditorSession({
+  result,
+  readOnly,
+}: {
+  result: PageResult
+  readOnly: boolean
+}) {
   const page = result.pages[0]
   const questions = page.questions
   const queryClient = useQueryClient()
@@ -89,16 +138,29 @@ function EditorSession({ result }: { result: PageResult }) {
     () => ({ items: page.teacher_annotations ?? [], verdicts: {}, marks: {} }),
     [page.teacher_annotations]
   )
-  const [restored] = useState(() => readDraft(storageKey))
+  const [restored] = useState(() => (readOnly ? null : readDraft(storageKey)))
   const editor = useEditorState(restored ?? baseline)
   const { snapshot } = editor
 
-  const [settings, setSettings] = useState<ToolSettings>({
-    tool: 'select',
-    color: '#d92d20',
-    size: 'M',
-    stamp: 'check',
-  })
+  const [settings, setSettingsState] = useState<ToolSettings>(() =>
+    readOnly ? { ...defaultSettings, tool: 'hand' } : readSettings()
+  )
+  const setSettings = (
+    next: ToolSettings | ((s: ToolSettings) => ToolSettings)
+  ) => {
+    setSettingsState((prev) => {
+      const value = typeof next === 'function' ? next(prev) : next
+      try {
+        localStorage.setItem(
+          SETTINGS_KEY,
+          JSON.stringify({ color: value.color, size: value.size })
+        )
+      } catch {
+        // 存储不可用时静默降级，仅本次会话有效
+      }
+      return value
+    })
+  }
   const [showAi, setShowAi] = useState(true)
   const [showTeacher, setShowTeacher] = useState(true)
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null)
@@ -178,13 +240,14 @@ function EditorSession({ result }: { result: PageResult }) {
 
   // 未保存的草稿留在本机，刷新或误关页面都能找回
   useEffect(() => {
+    if (readOnly) return
     try {
       if (dirty) localStorage.setItem(storageKey, JSON.stringify(snapshot))
       else localStorage.removeItem(storageKey)
     } catch {
       // 浏览器禁用存储时只是失去草稿能力
     }
-  }, [dirty, snapshot, storageKey])
+  }, [dirty, snapshot, storageKey, readOnly])
 
   useEffect(() => {
     if (!dirty) return
@@ -194,11 +257,11 @@ function EditorSession({ result }: { result: PageResult }) {
   }, [dirty])
 
   const setVerdict = (qi: number, ai: number, value: boolean | null) => {
-    if (verdictOf(qi, ai) === value) return
+    if (readOnly || verdictOf(qi, ai) === value) return
     editor.setVerdict(verdictKey(qi, ai), value)
   }
   const setMark = (qi: number, ai: number, mark: MarkPlacement) => {
-    if (sameMark(markOf(qi, ai), mark)) return
+    if (readOnly || sameMark(markOf(qi, ai), mark)) return
     editor.setMark(verdictKey(qi, ai), mark)
   }
   const cycleVerdict = (qi: number, ai: number) => {
@@ -211,7 +274,7 @@ function EditorSession({ result }: { result: PageResult }) {
   }
 
   const save = async () => {
-    if (!dirty || saving) return
+    if (readOnly || !dirty || saving) return
     setSaving(true)
     try {
       await gradingApi.saveCanvas(result.page_id, {
@@ -255,6 +318,7 @@ function EditorSession({ result }: { result: PageResult }) {
 
   // 快捷键：工具字母、1/2/3 改判、撤销重做、保存
   const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (readOnly) return
     if (
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement
@@ -284,6 +348,7 @@ function EditorSession({ result }: { result: PageResult }) {
   }, [])
 
   const panelProps = {
+    readOnly,
     questions,
     verdictOf,
     markOf,
@@ -342,46 +407,51 @@ function EditorSession({ result }: { result: PageResult }) {
               onCheckedChange={setShowTeacher}
             />
             <Label htmlFor='show-teacher' className='text-xs'>
-              我的笔迹
+              {readOnly ? '老师笔迹' : '我的笔迹'}
             </Label>
           </div>
-          <div className='flex'>
-            <Button
-              size='icon'
-              variant='ghost'
-              disabled={!editor.canUndo}
-              onClick={editor.undo}
-              aria-label='撤销'
-            >
-              <Undo2 />
-            </Button>
-            <Button
-              size='icon'
-              variant='ghost'
-              disabled={!editor.canRedo}
-              onClick={editor.redo}
-              aria-label='重做'
-            >
-              <Redo2 />
-            </Button>
-          </div>
+          {!readOnly && (
+            <div className='flex'>
+              <Button
+                size='icon'
+                variant='ghost'
+                disabled={!editor.canUndo}
+                onClick={editor.undo}
+                aria-label='撤销'
+              >
+                <Undo2 />
+              </Button>
+              <Button
+                size='icon'
+                variant='ghost'
+                disabled={!editor.canRedo}
+                onClick={editor.redo}
+                aria-label='重做'
+              >
+                <Redo2 />
+              </Button>
+            </div>
+          )}
           <Button size='sm' variant='outline' onClick={exportPng}>
             <Download /> 导出图片
           </Button>
           <Button size='sm' variant='outline' onClick={print}>
             <Printer /> 打印
           </Button>
-          <Button size='sm' onClick={save} disabled={!dirty || saving}>
-            {saving ? <Loader2 className='animate-spin' /> : <Save />}
-            {dirty ? '保存批改' : '已保存'}
-          </Button>
+          {!readOnly && (
+            <Button size='sm' onClick={save} disabled={!dirty || saving}>
+              {saving ? <Loader2 className='animate-spin' /> : <Save />}
+              {dirty ? '保存批改' : '已保存'}
+            </Button>
+          )}
         </div>
       </div>
 
       <div className='flex min-h-0 flex-1'>
-        <Toolbar settings={settings} onChange={setSettings} />
+        {!readOnly && <Toolbar settings={settings} onChange={setSettings} />}
         <div className='min-w-0 flex-1'>
           <PaperStage
+            readOnly={readOnly}
             ref={stageRef}
             imageUrl={gradingApi.imageUrl(result.page_id)}
             width={page.width}
