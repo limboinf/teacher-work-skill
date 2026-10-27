@@ -124,3 +124,11 @@ homework_marker.py
 2. 输出约定：`result.json`（结构化，机器可读）+ `report.html`（人可读），Skill 描述里写清 schema
 3. 密钥：沿用 `TENCENTCLOUD_SECRET_ID/KEY` 环境变量，平台侧注入
 4. 可扩展：错题知识点汇总（跨多张统计）、`AssistMarkType=2` 整页辅助批改（拿标准答案卷对照）
+
+## 手动部署
+
+在 GitHub 仓库的 **Actions → 手动部署教师工作台 → Run workflow** 选择分支并运行。流程构建前端，将资源上传到现有 OSS，再更新服务器 API，最后发布前端入口；旧资源和后端数据卷不会自动删除。服务器存在正在运行的批改任务时，部署会退出，待任务结束后重试。
+
+仓库 Secrets：`TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`、`ALIYUN_OSS_ACCESS_KEY_ID`、`ALIYUN_OSS_ACCESS_KEY_SECRET`、`DEPLOY_SSH_PRIVATE_KEY`、`DEPLOY_SSH_KNOWN_HOSTS`。Variables：`TENCENTCLOUD_REGION`、`ALIYUN_OSS_BUCKET`、`ALIYUN_OSS_ENDPOINT`、`DEPLOY_HOST`、`DEPLOY_USER`。后端当前使用广州区域，区域变量暂不改变实际调用位置。
+
+部署会重启 API；检查运行任务与重启之间仍存在短暂竞态，建议在无人提交任务时操作。若流程失败，请先查看 Actions 日志及服务器容器状态，确认前后端版本后再重新部署。
