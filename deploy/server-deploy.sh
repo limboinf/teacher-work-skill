@@ -65,7 +65,9 @@ finally:
     if os.path.exists(tmp): os.unlink(tmp)
 PY
 rm .env.deploy-tmp
+umask 022
 git checkout --detach "$revision"
+chmod -R u=rwX,go=rX app
 /opt/teacher-work-venv/bin/pip install -r requirements.txt
 install -d -m 755 /etc/systemd/system/teacher-work-api.service.d
 install -m 644 deploy/teacher-work-api.conf /etc/systemd/system/teacher-work-api.service.d/app-path.conf
