@@ -1,0 +1,14 @@
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:8765:8765'
+    env_file:
+      - ../.env
+    volumes:
+      - teacher-workbench:/app/reports/workbench
+volumes:
+  teacher-workbench:

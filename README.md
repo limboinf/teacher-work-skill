@@ -1,0 +1,126 @@
+# teacher-work-skill · 作业批改调研 Demo
+
+基于腾讯云 OCR「试题批改 Agent」（`SubmitQuestionMarkAgentJob` / `DescribeQuestionMarkAgentJob`）
+的纯 Python 脚本：传入作业照片 -> 云端切题+批改+手写坐标回显 -> 生成**单文件 HTML 批改报告**（原图叠加 ✓/✗ 标记 + 题目详情）。
+
+当前提供 Web 批改台、批改 API 和独立命令行工具。
+
+## Web 批改台（web/ + api.py）
+
+新的老师端 Web 界面：上传作业照片 → 腾讯云批改 → 在卷面上用画笔复核。
+
+```bash
+# 后端：批次和结果保存在 reports/workbench/
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn api:app --port 8765
+# 前端：Vite 把 /api 代理到 8765
+pnpm --dir web install
+pnpm --dir web dev
+```
+
+打开 http://localhost:5173/grading 。卷面编辑器基于 react-konva + perfect-freehand（均为 MIT）：
+
+- **工具**：选择/改判（V）、红笔（P，支持手写笔压感）、荧光笔（H）、批改符号印章（S：对、半对、叉、圈、问号）、批语（T）、整笔橡皮（E）、抓手（空格）。
+- **改判**：点卷面上的 AI 勾叉选中，按 1/2/3 判对/错/待定，双击循环切换；右侧面板逐题改判。
+- **编辑**：撤销/重做（⌘Z / ⇧⌘Z）、⌘S 保存、Ctrl/⌘+滚轮缩放、选中笔迹后拖动或 Delete 删除。
+- **留痕**：原图不改动；老师笔迹以原图像素坐标存成独立图层；改判保留 AI 原判定 `ai_is_correct`；未保存修改自动存成本机草稿。
+- **导出**：按原图分辨率导出带批注的 PNG。
+
+## 标准答案批改方案（尚未实现）
+
+面向“同一套卷子批改全班”：老师确认一次题目、答案和判分规则，全班复用；满足条件的客观题按规则判定，识别或匹配存疑的作答进入复核。
+
+详见 [标准答案批改技术方案](docs/标准答案批改技术方案.md)，包含答案模板与版本、学生答卷归组、题目及空位匹配、规则判分、云端辅助接口边界、人工复核、批量重判和验收案例。
+
+## 快速开始
+
+```bash
+pip3 install -r requirements.txt
+
+# 1) 配置密钥：复制 .env.example 为 .env 填入（脚本自动读取），或 export 环境变量
+#    密钥获取: https://console.cloud.tencent.com/capi （新建密钥；SecretKey 只显示一次）
+cp .env.example .env   # 然后编辑填入
+#    同时需在 https://console.cloud.tencent.com/ocr 开通 OCR 服务（按切题数计费）
+
+# 2) 批改一张作业
+python3 homework_marker.py data/一年级.jpg
+
+# 多张（注意接口限频 10 张/分钟）：每张各出一份报告，另自动生成 reports/combined_<时间>/ 合并报告
+python3 homework_marker.py data/*.jpg
+
+# 把已有报告合并成一份 HTML（读各目录 result.json，不调云端）
+python3 homework_marker.py --combine reports/一年级_* reports/初中数学*_* reports/七年级*_*
+
+# 3) 查看报告
+open reports/一年级_20261024-225103/report.html
+```
+
+输出目录结构（`reports/<图名>_<时间>/`）：
+
+| 文件 | 说明 |
+|------|------|
+| `report.html` | 单文件批改报告（图片已 base64 内嵌，可直接分发） |
+| `result.json` | 归一化标注结果（题干/正误/坐标），后续 Skill 直接消费这个 |
+| `raw_submit.json` / `raw_describe.json` | 云端原始响应（调研留档） |
+
+## 密钥获取（无密钥时脚本也会打印同样的指引）
+
+1. 打开 [API 密钥管理](https://console.cloud.tencent.com/capi)（控制台 → 访问管理 → API 密钥管理）
+2. 「新建密钥」得到 `SecretId` / `SecretKey`（SecretKey 只显示一次）
+3. 开通 [文字识别 OCR](https://console.cloud.tencent.com/ocr) 服务
+   —— 试题批改 Agent 属于 OCR；**计费发生在提交任务后，按切题数量（QuestionCount）计**，建议先在控制台确认计价或购买资源包
+4. `export TENCENTCLOUD_SECRET_ID=...` / `export TENCENTCLOUD_SECRET_KEY=...`
+
+## 常用参数
+
+```
+--step-correction        步骤级批改（更细但更慢）
+--no-knowledge-points    不输出知识点
+--no-true-answer         不输出正确答案
+--enable-image-crop      切边/弯曲/方向矫正（坐标将基于矫正后图片）
+--reprocess REPORT_DIR   用已有 raw_describe.json 重新归一化+渲染（免二次计费）
+--combine DIR [DIR ...]  多个报告目录合并成一份多页 HTML（顶部目录+每页小计）
+--out-dir reports        输出目录
+--dry-run                不调云端，用内置示例数据渲染报告（调试 UI 用）
+```
+
+## 工作原理
+
+```
+homework_marker.py
+  │  图片 -> Base64（≤10MB，建议 ≥600x800）
+  ├─ SubmitQuestionMarkAgentJob ──> JobId（+ QuestionCount 计费题数）
+  ├─ DescribeQuestionMarkAgentJob ─ 每 3s 轮询 JobStatus: WAIT/RUN -> DONE/FAIL
+  ├─ normalize_result(): SDK 响应 -> 标注结构
+  │     · QuestionInfo[].ResultList[] 递归展开：组块（口算/找规律/分与合）
+  │       的子题藏在 Question[].ResultList[] 里，逐层下钻
+  │     · 判定与坐标统一出口: Answer[].AnswerElement{IsCorrect,RightAnswer,
+  │       AnswerAnalysis} + Answer[].Coord；MarkInfos（旧字段）仅作兜底
+  │     · 统计 对/错/未判定；公式保留原始 LaTeX，页面与内部 HTML 报告排版渲染
+  └─ render_report_html(): data URL 内嵌原图 + 百分比坐标叠层 -> report.html
+```
+
+报告形态（卷面批改）：左侧原图叠**红笔手绘批注**——正确的作答直接在答案上打一笔连写的对勾，错的手绘红圈圈住错处并在旁边打叉，未判定画灰圈。墨迹按原图像素坐标画在整页 SVG 叠层上（笔宽统一），笔触模拟中性笔：起笔略钝、行笔压力波动、收笔甩尾；每个批注按坐标做种子随机抖动形状/角度，multiply 叠印不遮挡手写内容。卷面右上角可在「批改后 / 原图」间切换（只隐藏墨迹叠层）。点卷面墨迹会高亮右侧对应的题卡；点题卡会反向定位到批注，如果当时在看原图，会自动切回批改后。
+
+## 已知限制（Demo 范围）
+
+- 只处理图片（PNG/JPG/BMP）；PDF 属于接口能力但本脚本未做多页展开
+- 跨页单题、多图批改（`ImageBase64List`）、辅助批改（`AssistMarkType` 0/1/2）未接，接口都已支持，见 `docs/试题批改Agent（提交任务）.md`
+- `Angle` 旋转矫正未应用到叠层（正拍照片不受影响）；少数绿框有 1-2 字宽的压边
+- LaTeX 转换覆盖常见符号（分式/根号/上下标/×÷等），复杂公式会保留原文
+- 限频 10 张/分钟，脚本单张失败不中断，最后汇总退出码
+
+## 真机验证记录（2026-10-24）
+
+| 样例 | 切题 | 作答 | 结果 | 验证方式 |
+|------|------|------|------|----------|
+| data/一年级.jpg | 8 块→25 题 | 28 | ✓23 / ✗5（82%） | 5 个错题框逐一裁图核对，全部命中写错的手写数字 |
+| data/初中数学一元一次方程.jpg | 7 块→9 题 | 12 | 全对 | LaTeX 答案转写后目视核对 |
+| data/七年级下册数学作业本.jpg | 3 块→6 题 | 6 | 全对（含多行解题步骤+法二） | 同上 |
+
+## Skill 化路线（下一步）
+
+1. 输入约定：图片路径（或目录），可选 `--step-correction` 等开关
+2. 输出约定：`result.json`（结构化，机器可读）+ `report.html`（人可读），Skill 描述里写清 schema
+3. 密钥：沿用 `TENCENTCLOUD_SECRET_ID/KEY` 环境变量，平台侧注入
+4. 可扩展：错题知识点汇总（跨多张统计）、`AssistMarkType=2` 整页辅助批改（拿标准答案卷对照）

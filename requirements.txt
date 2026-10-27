@@ -1,0 +1,8 @@
+tencentcloud-sdk-python-ocr>=3.1.190
+Pillow>=10,<14
+playwright>=1.49,<2
+markdown-it-py>=3,<5
+mdit-py-plugins>=0.4,<1
+fastapi>=0.115,<1
+uvicorn>=0.32,<1
+python-multipart>=0.0.20

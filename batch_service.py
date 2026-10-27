@@ -1,0 +1,543 @@
+"""本地批次存储和串行批改队列。"""
+
+from __future__ import annotations
+
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import fcntl
+import io
+import json
+from pathlib import Path
+import shutil
+import sqlite3
+import statistics
+import threading
+import time
+from types import SimpleNamespace
+import uuid
+import warnings
+
+from PIL import Image
+
+from annotations import validate_annotations
+import homework_marker as marker
+
+SUBMIT_INTERVAL = 6.2
+# 云端任务彼此独立：按限流逐张提交，已提交的并行轮询，不必等上一张批完。
+MAX_PARALLEL_POLLS = 10
+# 预计耗时取同模式最近若干张的中位数；没有历史时用保守默认值。
+ETA_SAMPLES = 20
+DEFAULT_ETA_SECONDS = 60
+# 进度字段：提交时识别出的题数、云端状态（WAIT/RUN）、提交与完成时刻。
+_PROGRESS_COLUMNS = {"question_count": "INTEGER", "cloud_status": "TEXT",
+                     "submitted_at": "TEXT", "finished_at": "TEXT"}
+_PAGE_FIELDS = ("id,batch_id,position,name,status,job_id,error,reviewed,image_path,"
+                "width,height," + ",".join(_PROGRESS_COLUMNS))
+_STATS = ("questions", "answers", "correct", "wrong", "unknown")
+_REGISTRY_LOCK = threading.RLock()
+_WORKERS: dict[str, tuple[str, threading.Thread]] = {}
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _recount(result: dict) -> dict:
+    stats = dict.fromkeys(_STATS, 0)
+    for page in result.get("pages", []):
+        questions = page.get("questions") or []
+        stats["questions"] += len(questions)
+        for question in questions:
+            for answer in question.get("answers") or []:
+                stats["answers"] += 1
+                correct = answer.get("is_correct")
+                key = "correct" if correct is True else "wrong" if correct is False else "unknown"
+                stats[key] += 1
+    result["stats"] = stats
+    return result
+
+
+def _validate_image(data: bytes) -> tuple[str, int, int]:
+    if not data:
+        raise ValueError("图片内容为空")
+    if 4 * ((len(data) + 2) // 3) > marker.MAX_BASE64_BYTES:
+        raise ValueError("图片经 Base64 编码后超过 10MB，请先压缩图片")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data)) as image:
+                fmt = image.format
+                if fmt not in {"PNG", "JPEG", "BMP"}:
+                    raise ValueError("仅支持真实的 PNG、JPEG 或 BMP 图片")
+                image.verify()
+            with Image.open(io.BytesIO(data)) as image:
+                image.load()
+                width, height = image.size
+    except Exception:
+        raise ValueError("图片损坏、格式不支持或像素过大，请更换图片") from None
+    return {"PNG": ".png", "JPEG": ".jpg", "BMP": ".bmp"}[fmt], width, height
+
+
+class BatchService:
+    """SQLite 是任务真相来源；进程锁保证同一根目录最多一个执行者。"""
+
+    def __init__(self, root: Path):
+        self.root = Path(root).expanduser().resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.db_path = self.root / "batches.sqlite3"
+        with self._db() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS batches (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, mode TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS pages (
+                    id TEXT PRIMARY KEY, batch_id TEXT NOT NULL REFERENCES batches(id),
+                    position INTEGER NOT NULL, name TEXT NOT NULL, image_path TEXT,
+                    width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL, job_id TEXT, error TEXT, result TEXT,
+                    reviewed INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(batch_id, position)
+                );
+                CREATE TABLE IF NOT EXISTS service_state (
+                    key TEXT PRIMARY KEY, value TEXT NOT NULL
+                );
+            """)
+            existing = {row["name"] for row in db.execute("PRAGMA table_info(pages)")}
+            for name, kind in _PROGRESS_COLUMNS.items():
+                if name not in existing:
+                    db.execute(f"ALTER TABLE pages ADD COLUMN {name} {kind}")
+        # 只在能取得执行锁时恢复，避免 rerun 将仍在运行的提交误判为中断。
+        lock = self._try_execution_lock()
+        if lock is not None:
+            try:
+                self._recover_interrupted()
+            finally:
+                self._release_execution_lock(lock)
+
+    @contextmanager
+    def _db(self):
+        db = sqlite3.connect(self.db_path, timeout=30)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA busy_timeout=30000")
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def _try_execution_lock(self):
+        lock = (self.root / ".worker.lock").open("a+")
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return None
+        return lock
+
+    @staticmethod
+    def _release_execution_lock(lock):
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+
+    def _recover_interrupted(self):
+        with self._db() as db:
+            db.execute("""UPDATE pages SET status='uncertain', error=?
+                WHERE status='submitting' AND (job_id IS NULL OR job_id='')""",
+                       ("提交时进程中断，是否已计费未知。请确认后明确重新提交。",))
+            db.execute("""UPDATE pages SET status='timeout', error=?
+                WHERE status IN ('submitting','polling') AND job_id IS NOT NULL AND job_id!=''""",
+                       ("上次查询中断，可继续查询原任务。",))
+
+    def create_batch(self, title: str, uploads: list[tuple[str, bytes]],
+                     step_correction: bool = False) -> str:
+        if not uploads:
+            raise ValueError("请至少上传一张图片")
+        validated = [(name, data, _validate_image(data)) for name, data in uploads]
+        batch_id = uuid.uuid4().hex
+        directory = self.root / "batches" / batch_id
+        directory.mkdir(parents=True)
+        try:
+            with self._db() as db:
+                db.execute("INSERT INTO batches VALUES (?,?,?,?)",
+                           (batch_id, title.strip() or "未命名批次", _now(),
+                            "step" if step_correction else "standard"))
+                for position, (name, data, (ext, width, height)) in enumerate(validated):
+                    page_id = uuid.uuid4().hex
+                    path = directory / f"{page_id}{ext}"
+                    path.write_bytes(data)
+                    db.execute("""INSERT INTO pages
+                        (id,batch_id,position,name,image_path,width,height,status)
+                        VALUES (?,?,?,?,?,?,?,'pending')""",
+                               (page_id, batch_id, position, Path(name.replace('\\', '/')).name,
+                                str(path), width, height))
+        except Exception:
+            shutil.rmtree(directory)
+            raise
+        return batch_id
+
+    def import_results(self, title: str, named_results: list[tuple[str, dict]]) -> str:
+        if not named_results:
+            raise ValueError("没有可导入的批改结果")
+        batch_id = uuid.uuid4().hex
+        with self._db() as db:
+            db.execute("INSERT INTO batches VALUES (?,?,?,?)",
+                       (batch_id, title.strip() or "导入批次", _now(), "imported"))
+            for position, (name, source) in enumerate(named_results):
+                result = _recount(json.loads(json.dumps(source, ensure_ascii=False)))
+                result.setdefault("pages", [])
+                failed = bool(result.get("error")) or result.get("status") == "FAIL"
+                error = "导入的批改结果包含失败页" if failed else None
+                db.execute("""INSERT INTO pages
+                    (id,batch_id,position,name,status,error,result) VALUES (?,?,?,?,?,?,?)""",
+                           (uuid.uuid4().hex, batch_id, position, name,
+                            "failed" if failed else "done", error,
+                            json.dumps(result, ensure_ascii=False)))
+        return batch_id
+
+    def list_batches(self) -> list[dict]:
+        with self._db() as db:
+            rows = db.execute("""SELECT b.*, COUNT(p.id) AS total,
+                SUM(p.status='done') AS done,
+                SUM(p.status IN ('failed','uncertain')) AS failed,
+                SUM(p.status IN ('pending','submitting','polling','timeout')) AS pending
+                FROM batches b LEFT JOIN pages p ON p.batch_id=b.id
+                GROUP BY b.id ORDER BY b.created_at DESC""").fetchall()
+        return [dict(row) for row in rows]
+
+    def get_batch(self, batch_id: str) -> dict:
+        with self._db() as db:
+            row = db.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+            if row is None:
+                raise ValueError("批次不存在")
+            pages = [dict(p) for p in db.execute(f"""SELECT {_PAGE_FIELDS} FROM pages
+                WHERE batch_id=? ORDER BY position""", (batch_id,))]
+        for page in pages:
+            page["reviewed"] = bool(page["reviewed"])
+        return {**dict(row), "pages": pages, "total": len(pages),
+                "eta_seconds": self._eta_seconds(row["mode"]),
+                "done": sum(p["status"] == "done" for p in pages),
+                "failed": sum(p["status"] in {"failed", "uncertain"} for p in pages),
+                "pending": sum(p["status"] in {"pending", "submitting", "polling", "timeout"}
+                               for p in pages)}
+
+    def get_page(self, page_id: str) -> dict:
+        with self._db() as db:
+            row = db.execute(f"SELECT {_PAGE_FIELDS} FROM pages WHERE id=?",
+                             (page_id,)).fetchone()
+        if row is None:
+            raise ValueError("作业页不存在")
+        return {**dict(row), "reviewed": bool(row["reviewed"])}
+
+    def _eta_seconds(self, mode: str) -> int:
+        """同模式最近完成页的提交→完成耗时中位数，供前端估算剩余时间。"""
+        with self._db() as db:
+            rows = db.execute("""SELECT p.submitted_at, p.finished_at FROM pages p
+                JOIN batches b ON b.id=p.batch_id
+                WHERE b.mode=? AND p.status='done' AND p.submitted_at IS NOT NULL
+                  AND p.finished_at IS NOT NULL
+                ORDER BY p.finished_at DESC LIMIT ?""", (mode, ETA_SAMPLES)).fetchall()
+        durations = [(datetime.fromisoformat(r["finished_at"])
+                      - datetime.fromisoformat(r["submitted_at"])).total_seconds() for r in rows]
+        return round(statistics.median(durations)) if durations else DEFAULT_ETA_SECONDS
+
+    def get_result(self, page_id: str) -> dict | None:
+        with self._db() as db:
+            row = db.execute("SELECT result FROM pages WHERE id=?", (page_id,)).fetchone()
+        return json.loads(row["result"]) if row and row["result"] else None
+
+    def _update(self, page_id: str, **fields):
+        # 调用者仅传代码内固定字段；所有用户数据均使用 SQL 参数。
+        with self._db() as db:
+            db.execute(f"UPDATE pages SET {','.join(k + '=?' for k in fields)} WHERE id=?",
+                       (*fields.values(), page_id))
+
+    def start(self, batch_id: str) -> bool:
+        self.get_batch(batch_id)
+        key = str(self.root)
+        with _REGISTRY_LOCK:
+            existing = _WORKERS.get(key)
+            if existing and existing[1].is_alive():
+                return existing[0] == batch_id
+            lock = self._try_execution_lock()
+            if lock is None:
+                # 其它进程负责执行；当前批次是否活跃可从持久状态判断。
+                return self.is_running(batch_id)
+            self._recover_interrupted()
+            with self._db() as db:
+                db.execute("INSERT OR REPLACE INTO service_state VALUES ('active_batch',?)",
+                           (batch_id,))
+            worker = threading.Thread(target=self._run, args=(batch_id, lock),
+                                      name=f"批改-{batch_id[:8]}", daemon=True)
+            _WORKERS[key] = (batch_id, worker)
+            try:
+                worker.start()
+            except Exception:
+                _WORKERS.pop(key, None)
+                self._release_execution_lock(lock)
+                raise
+            return True
+
+    def is_running(self, batch_id: str) -> bool:
+        with _REGISTRY_LOCK:
+            existing = _WORKERS.get(str(self.root))
+            if existing and existing[1].is_alive():
+                return existing[0] == batch_id
+        lock = self._try_execution_lock()
+        if lock is not None:
+            self._release_execution_lock(lock)
+            return False
+        with self._db() as db:
+            row = db.execute("SELECT value FROM service_state WHERE key='active_batch'").fetchone()
+        return bool(row and row["value"] == batch_id)
+
+    def retry_page(self, page_id: str, allow_resubmit: bool = False) -> None:
+        with _REGISTRY_LOCK, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM pages WHERE id=?", (page_id,)).fetchone()
+            if row is None:
+                raise ValueError("图片不存在")
+            if row["status"] == "done":
+                return
+            if self.is_running(row["batch_id"]):
+                raise ValueError("批次正在执行，请等待完成后重试")
+            if row["status"] == "failed" and row["job_id"] and allow_resubmit:
+                if not row["image_path"]:
+                    raise ValueError("此页没有可重新提交的原图")
+                db.execute("""UPDATE pages SET status='pending',job_id=NULL,result=NULL,
+                    error=NULL,reviewed=0,question_count=NULL,cloud_status=NULL,
+                    submitted_at=NULL,finished_at=NULL WHERE id=?""", (page_id,))
+                return
+            if row["job_id"]:
+                status = "polling"
+            else:
+                if row["status"] in {"uncertain", "submitting"} and not allow_resubmit:
+                    raise ValueError("提交结果未知，必须明确确认重新提交后才能继续")
+                if not row["image_path"]:
+                    raise ValueError("此页没有可重新提交的原图")
+                status = "pending"
+            db.execute("UPDATE pages SET status=?,error=NULL WHERE id=?", (status, page_id))
+
+    def save_review(self, page_id: str, page_index: int, question_index: int,
+                    answer_index: int, is_correct: bool | None, teacher_comment: str) -> None:
+        if is_correct is not None and not isinstance(is_correct, bool):
+            raise ValueError("判定必须为正确、错误或未判定")
+        if min(page_index, question_index, answer_index) < 0:
+            raise ValueError("题目位置不存在")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT result,status FROM pages WHERE id=?", (page_id,)).fetchone()
+            if not row or not row["result"] or row["status"] != "done":
+                raise ValueError("本页尚无可复核的批改结果")
+            result = json.loads(row["result"])
+            try:
+                answer = result["pages"][page_index]["questions"][question_index]["answers"][answer_index]
+            except (KeyError, IndexError, TypeError):
+                raise ValueError("题目位置不存在") from None
+            answer.setdefault("ai_is_correct", answer.get("is_correct"))
+            answer.update(is_correct=is_correct, teacher_comment=str(teacher_comment), reviewed=True)
+            result["revision"] = result.get("revision", 0) + 1
+            db.execute("UPDATE pages SET result=?,reviewed=1 WHERE id=?",
+                       (json.dumps(_recount(result), ensure_ascii=False), page_id))
+
+    def save_canvas(self, page_id: str, page_index: int, expected_revision: int,
+                    annotations: list, verdicts: list, event_id: str,
+                    marks: list | None = None) -> int:
+        """一次事务保存卷面笔迹、改判与判定标记的摆放；过期草稿不得覆盖另一次复核。
+
+        marks 只改卷面上勾叉的位置和显隐（answer["mark"]），不影响对错统计。
+        """
+        marks = [] if marks is None else marks
+        if not isinstance(marks, list) or len(marks) > 2000:
+            raise ValueError("标记调整内容无效")
+        if not isinstance(page_index, int) or isinstance(page_index, bool) or page_index < 0:
+            raise ValueError("作业页不存在")
+        if not isinstance(expected_revision, int) or isinstance(expected_revision, bool) or expected_revision < 0:
+            raise ValueError("批改版本无效")
+        if not isinstance(event_id, str) or not event_id or len(event_id) > 100:
+            raise ValueError("保存请求编号无效")
+        if not isinstance(verdicts, list) or len(verdicts) > 2000:
+            raise ValueError("改判内容无效")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT result,status FROM pages WHERE id=?", (page_id,)).fetchone()
+            if not row or not row["result"] or row["status"] != "done":
+                raise ValueError("本页尚无可编辑的批改结果")
+            result = json.loads(row["result"])
+            revision = result.get("revision", 0)
+            if result.get("canvas_last_event") == event_id:
+                return revision
+            if revision != expected_revision:
+                raise ValueError("这页已有新的复核结果。当前草稿尚未保存，请重新载入已保存版本后再修改。")
+            try:
+                page = result["pages"][page_index]
+            except (KeyError, IndexError, TypeError):
+                raise ValueError("作业页不存在") from None
+            cleaned = validate_annotations(annotations, page.get("width"), page.get("height"))
+            seen = set()
+            for change in verdicts:
+                if not isinstance(change, dict):
+                    raise ValueError("改判内容无效")
+                qi, ai, value = change.get("question_index"), change.get("answer_index"), change.get("is_correct")
+                if any(isinstance(i, bool) or not isinstance(i, int) or i < 0 for i in (qi, ai)):
+                    raise ValueError("题目位置不存在")
+                if "is_correct" not in change or (value is not None and not isinstance(value, bool)):
+                    raise ValueError("判定必须为正确、错误或未判定")
+                if (qi, ai) in seen:
+                    raise ValueError("同一作答不能重复改判")
+                seen.add((qi, ai))
+                try:
+                    answer = page["questions"][qi]["answers"][ai]
+                except (KeyError, IndexError, TypeError):
+                    raise ValueError("题目位置不存在") from None
+                answer.setdefault("ai_is_correct", answer.get("is_correct"))
+                answer.update(is_correct=value, reviewed=True)
+            extent = max(float(page.get("width") or 1080), float(page.get("height") or 1440))
+            placed = set()
+            for change in marks:
+                if not isinstance(change, dict):
+                    raise ValueError("标记调整内容无效")
+                qi, ai = change.get("question_index"), change.get("answer_index")
+                if any(isinstance(i, bool) or not isinstance(i, int) or i < 0 for i in (qi, ai)):
+                    raise ValueError("题目位置不存在")
+                if (qi, ai) in placed:
+                    raise ValueError("同一作答不能重复调整标记")
+                placed.add((qi, ai))
+                dx, dy, hidden = change.get("dx"), change.get("dy"), change.get("hidden")
+                for offset in (dx, dy):
+                    if isinstance(offset, bool) or not isinstance(offset, (int, float)) \
+                            or not -extent <= offset <= extent:
+                        raise ValueError("标记位置超出卷面")
+                if not isinstance(hidden, bool):
+                    raise ValueError("标记显隐无效")
+                try:
+                    answer = page["questions"][qi]["answers"][ai]
+                except (KeyError, IndexError, TypeError):
+                    raise ValueError("题目位置不存在") from None
+                answer["mark"] = {"dx": dx, "dy": dy, "hidden": hidden}
+            page["teacher_annotations"] = cleaned
+            page["annotation_version"] = 1
+            result["revision"] = revision + 1
+            result["canvas_last_event"] = event_id
+            db.execute("UPDATE pages SET result=?,reviewed=1 WHERE id=?",
+                       (json.dumps(_recount(result), ensure_ascii=False), page_id))
+            return result["revision"]
+
+    def combined_result(self, batch_id: str) -> dict:
+        batch = self.get_batch(batch_id)
+        results = []
+        for page in batch["pages"]:
+            result = self.get_result(page["id"])
+            if result is None:
+                result = {"error": {"code": page["status"],
+                                    "message": page["error"] or "本页尚未完成批改"}}
+            elif page["status"] != "done" and not result.get("error"):
+                result = {"error": {"code": page["status"],
+                                    "message": page["error"] or "本页批改失败"}}
+            results.append((page["name"], result))
+        return _recount(marker.merge_results(results))
+
+    def _wait_submit_slot(self):
+        with self._db() as db:
+            row = db.execute("SELECT value FROM service_state WHERE key='last_submit_at'").fetchone()
+        if row:
+            delay = SUBMIT_INTERVAL - (time.time() - float(row["value"]))
+            if delay > 0:
+                time.sleep(delay)
+        self._record_submit_attempt()
+
+    def _record_submit_attempt(self):
+        with self._db() as db:
+            db.execute("INSERT OR REPLACE INTO service_state VALUES ('last_submit_at',?)",
+                       (str(time.time()),))
+
+    @staticmethod
+    def _client_args(step_correction: bool):
+        return SimpleNamespace(secret_id=None, secret_key=None, region=marker.REGION_DEFAULT,
+                               knowledge_points=True, true_answer=True,
+                               step_correction=step_correction, enable_image_crop=False)
+
+    def _run(self, batch_id: str, lock):
+        try:
+            batch = self.get_batch(batch_id)
+            if not any(p["status"] in {"pending", "polling", "timeout"} for p in batch["pages"]):
+                return
+            args = self._client_args(batch["mode"] == "step")
+            try:
+                client = marker.build_client(args)
+            except Exception:
+                for page in batch["pages"]:
+                    if page["status"] in {"pending", "polling", "timeout"}:
+                        self._update(page["id"], status="timeout" if page["job_id"] else "failed",
+                                     error="无法初始化云客户端，请检查服务器密钥及 SDK 配置。")
+                return
+            # 提交在本线程按限流串行；轮询交给线程池，与后续提交重叠进行。
+            with ThreadPoolExecutor(MAX_PARALLEL_POLLS, thread_name_prefix="轮询") as pool:
+                for page in batch["pages"]:
+                    if page["status"] not in {"pending", "polling", "timeout"}:
+                        continue
+                    job_id = page["job_id"] or self._submit_page(client, page, args)
+                    if job_id:
+                        pool.submit(self._poll_page, client, page, job_id)
+        finally:
+            # 保持注册项直到线程退出；不要在释放文件锁前开放新线程。
+            self._release_execution_lock(lock)
+
+    def _submit_page(self, client, page: dict, args) -> str | None:
+        """提交一页并返回任务编号；提交未确认时记录原因并返回 None。"""
+        page_id, job_id = page["id"], None
+        try:
+            self._wait_submit_slot()
+            self._update(page_id, status="submitting", error=None)
+            job_id, question_count, _ = marker.submit_job(client, Path(page["image_path"]), args)
+            if not job_id:
+                self._record_submit_attempt()
+                self._update(page_id, status="uncertain", error="云端未返回任务编号，是否已计费未知。请确认后重新提交。")
+                return None
+            self._update(page_id, status="polling", job_id=job_id, error=None,
+                         question_count=question_count, submitted_at=_now(), finished_at=None)
+            # 从响应结束计时，保证实际请求之间至少间隔 6.2 秒。
+            self._record_submit_attempt()
+            return job_id
+        except Exception:
+            self._record_submit_attempt()
+            self._update(page_id, status="timeout" if job_id else "uncertain", job_id=job_id,
+                         error="查询中断，可继续查询原任务。" if job_id else
+                         "提交未能确认，是否已计费未知。请确认后明确重新提交。")
+            return None
+
+    def _poll_page(self, client, page: dict, job_id: str):
+        page_id = page["id"]
+        self._update(page_id, status="polling", error=None)
+        try:
+            raw = marker.poll_job(client, job_id, quiet=True,
+                                  on_status=lambda s: self._update(page_id, cloud_status=s))
+            if raw.get("JobStatus") not in {"DONE", "FAIL"}:
+                self._update(page_id, status="timeout", error="云端仍在处理，可继续查询原任务。")
+                return
+            image_data = Path(page["image_path"]).read_bytes() if page["image_path"] else b""
+            image_files = [(page["name"], base64.b64encode(image_data).decode())]
+            result = marker.normalize_result(raw, image_files)
+            if raw.get("JobStatus") == "DONE" and not result["pages"]:
+                # 未切出题目时仍保留原图，供老师核对，不能显示一张空白卷面。
+                result["pages"] = [{"image_name": page["name"],
+                                    "image_data_url": marker.image_data_url(image_files[0][1]),
+                                    "width": page["width"], "height": page["height"],
+                                    "questions": []}]
+            # BMP 需明确 MIME；归一化函数的历史默认值只覆盖 PNG/JPEG。
+            for output in result.get("pages", []):
+                output["width"] = output.get("width") or page["width"]
+                output["height"] = output.get("height") or page["height"]
+                if image_data.startswith(b"BM"):
+                    output["image_data_url"] = "data:image/bmp;base64," + image_files[0][1]
+            failed = raw.get("JobStatus") == "FAIL"
+            if failed:
+                result["error"] = {"code": "cloud_failure", "message": "云端批改失败，可查询原任务或检查图片。"}
+            self._update(page_id, status="failed" if failed else "done", finished_at=_now(),
+                         result=json.dumps(_recount(result), ensure_ascii=False),
+                         error="云端批改失败，可查询原任务或检查图片。" if failed else None)
+        except Exception:
+            self._update(page_id, status="timeout", error="查询中断或超时，可继续查询原任务，无需重新提交。")
