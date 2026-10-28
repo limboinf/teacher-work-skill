@@ -50,16 +50,14 @@ describe('Initial password change', () => {
     expect(fetcher).not.toHaveBeenCalled()
   })
   it('uses CSRF and replaces the session before entering the teacher workspace', async () => {
-    const fetcher = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            user: { ...user, must_change_password: false },
-            csrf_token: 'new-csrf',
-          })
-        )
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          user: { ...user, must_change_password: false },
+          csrf_token: 'new-csrf',
+        })
       )
+    )
     const screen = await renderForm()
     await userEvent.fill(screen.getByLabelText('当前密码'), 'initial-password')
     await userEvent.fill(

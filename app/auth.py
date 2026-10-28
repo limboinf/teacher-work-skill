@@ -297,6 +297,16 @@ class AuthService:
             self._audit(db, actor.user_id, "password_changed", actor.user_id)
             return self._identity(db, actor.user_id), token
 
+    def update_profile(self, actor: Identity, name: str) -> Identity:
+        name = name.strip()
+        with self._db(write=True) as db:
+            identity = self._identity(db, actor.user_id)
+            if not identity:
+                raise HTTPException(401, "登录已失效")
+            db.execute("UPDATE auth_users SET display_name=? WHERE id=?", (name, actor.user_id))
+            self._audit(db, actor.user_id, "profile_updated", actor.user_id)
+            return self._identity(db, actor.user_id)
+
     @staticmethod
     def _revoke(db, user_id: str):
         db.execute("UPDATE auth_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL", (time.time(), user_id))
@@ -409,6 +419,10 @@ class PasswordBody(BaseModel):
     new_password: str = Field(min_length=12, max_length=128)
 
 
+class ProfileBody(BaseModel):
+    display_name: str = Field(min_length=1, max_length=100, pattern=r"\S")
+
+
 class SchoolBody(BaseModel):
     name: str = Field(min_length=1, max_length=100, pattern=r"\S")
 
@@ -448,6 +462,10 @@ def create_auth_router(auth: AuthService) -> APIRouter:
     def me(request: Request, response: Response, identity: Identity = Depends(get_current_identity)):
         response.headers["Cache-Control"] = "private, no-store"
         return payload(identity, request.cookies[auth.cookie_name])
+
+    @router.put("/api/auth/me")
+    def update_me(body: ProfileBody, identity: Identity = Depends(get_current_identity)):
+        return {"user": auth.update_profile(identity, body.display_name).public()}
 
     @router.post("/api/auth/logout")
     def logout(request: Request, response: Response, identity: Identity = Depends(get_current_identity)):

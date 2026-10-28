@@ -60,5 +60,10 @@ export const authApi = {
       '/api/auth/change-password',
       json('POST', { current_password, new_password })
     ),
+  updateProfile: (display_name: string) =>
+    request<{ user: AuthSession['user'] }>(
+      '/api/auth/me',
+      json('PUT', { display_name })
+    ),
   logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
 }

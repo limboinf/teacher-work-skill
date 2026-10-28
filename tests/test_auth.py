@@ -91,6 +91,17 @@ class AuthTests(unittest.TestCase):
         self.assertEqual(stale.get("/api/auth/me").status_code, 401)
         self.assertNotEqual(old_token, client.cookies.get(self.auth.cookie_name))
 
+    def test_update_profile_changes_name_and_keeps_session(self):
+        user, client = self.logged_teacher()
+        response = client.put("/api/auth/me", json={"display_name": "  王老师  "})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["user"]["display_name"], "王老师")
+        self.assertEqual(self.identity(user["id"]).name, "王老师")
+        # 改名不轮换会话，仍可直接访问业务接口。
+        self.assertEqual(client.get("/api/work").status_code, 200)
+        self.assertEqual(client.put("/api/auth/me", json={"display_name": "   "}).status_code, 422)
+        self.assertEqual(client.put("/api/auth/me", json={"display_name": "x" * 101}).status_code, 422)
+
     def test_csrf_origin_and_anonymous(self):
         anonymous = TestClient(self.app)
         self.assertEqual(anonymous.get("/api/work").status_code, 401)

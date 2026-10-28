@@ -1,11 +1,11 @@
 import {
-  BookOpenCheck,
   Bot,
   CalendarCheck,
   ClipboardCheck,
   ClipboardList,
   Contact,
   GraduationCap,
+  KeyRound,
   LayoutDashboard,
   Library,
   NotebookPen,
@@ -66,12 +66,8 @@ export const sidebarData: SidebarData = {
           icon: Settings,
           items: [
             { title: '个人资料', url: '/settings', icon: UserCog },
+            { title: '账号安全', url: '/settings/security', icon: KeyRound },
             { title: '外观', url: '/settings/appearance', icon: Palette },
-            {
-              title: '批改偏好',
-              url: '/settings/display',
-              icon: BookOpenCheck,
-            },
           ],
         },
       ],
