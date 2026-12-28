@@ -17,7 +17,7 @@ from PIL import Image
 
 from app import batch_service, homework_marker as marker
 from app.batch_service import BatchService
-from app.grading_profiles import apply_post_rules, list_grading_options, resolve_profile
+from app.grading_profiles import apply_post_rules, list_grading_options, reapply_post_rules, resolve_profile
 
 
 def png_bytes() -> bytes:
@@ -97,30 +97,119 @@ class GradingProfileUnitTests(unittest.TestCase):
         self.assertEqual(result["review_summary"]["subject_mismatches"], 1)
         self.assertTrue(any("学科不匹配" in flag for flag in answer["review_flags"]))
 
-    def test_low_primary_math_blocks_out_of_grade_negative_or_equation_while_middle_allows(self):
-        raw_page = lambda: {
+    def test_math_does_not_escalate_or_flag_by_curriculum_keywords(self):
+        # 无论所选年级如何，数学常规客观题与解答题不因“超纲关键词”被清空对错或误标待复核
+        sample = lambda: {
             "status": "DONE",
             "error": None,
             "pages": [{
-                "questions": [{
-                    "index": "1",
-                    "subject": "数学",
-                    "type": "填空题",
-                    "title": "解方程",
-                    "answers": [{"handwriting": "-3", "is_correct": True, "right_answer": "-3", "analysis": "x = -3"}],
-                }],
+                "questions": [
+                    {
+                        "index": "1",
+                        "subject": "数学",
+                        "type": "选择题",
+                        "title": "相似三角形周长比",
+                        "answers": [{"handwriting": "A", "is_correct": True, "right_answer": "A", "analysis": "相似三角形的周长比等于相似比"}],
+                    },
+                    {
+                        "index": "2",
+                        "subject": "数学",
+                        "type": "填空题",
+                        "title": "解方程",
+                        "answers": [{"handwriting": "-3", "is_correct": False, "right_answer": "-2", "analysis": "由勾股定理与方程得 x = -2"}],
+                    },
+                ],
             }],
         }
-        low_res = apply_post_rules(raw_page(), resolve_profile("math", "g1"))
-        low_ans = low_res["pages"][0]["questions"][0]["answers"][0]
-        self.assertIsNone(low_ans["is_correct"])
-        self.assertIs(low_ans["ai_is_correct"], True)
-        self.assertTrue(any("超出一年级数学课标" in f for f in low_ans["review_flags"]))
+        for grade in ("g1", "g5", "g9"):
+            res = apply_post_rules(sample(), resolve_profile("math", grade))
+            q1_ans = res["pages"][0]["questions"][0]["answers"][0]
+            q2_ans = res["pages"][0]["questions"][1]["answers"][0]
+            self.assertIs(q1_ans["is_correct"], True)
+            self.assertIs(q2_ans["is_correct"], False)
+            self.assertFalse(q1_ans.get("needs_review"))
+            self.assertFalse(q2_ans.get("needs_review"))
+            self.assertFalse(q1_ans.get("review_flags"))
+            self.assertFalse(q2_ans.get("review_flags"))
+            self.assertEqual(res["review_summary"]["escalated_to_review"], 0)
 
-        mid_res = apply_post_rules(raw_page(), resolve_profile("math", "g7"))
-        mid_ans = mid_res["pages"][0]["questions"][0]["answers"][0]
-        self.assertIs(mid_ans["is_correct"], True)
-        self.assertFalse(mid_ans.get("review_flags"))
+    def test_reapply_post_rules_restores_legacy_escalated_verdicts_and_preserves_manual_and_llm(self):
+        legacy_result = {
+            "status": "DONE",
+            "error": None,
+            "pages": [{
+                "teacher_annotations": [{"id": "a1", "type": "text", "x": 10, "y": 10, "text": "不错", "color": "#d92d20", "font_size": 20}],
+                "questions": [
+                    {
+                        "index": "1",
+                        "subject": "数学",
+                        "type": "选择题",
+                        "title": "相似三角形周长比",
+                        "answers": [{
+                            "handwriting": "A",
+                            "is_correct": None,
+                            "ai_is_correct": True,
+                            "needs_review": True,
+                            "review_flags": ["疑似超出五年级数学课标（含初中及以上知识点），已转待复核"],
+                            "right_answer": "A",
+                            "analysis": "相似三角形的周长比等于相似比",
+                        }],
+                    },
+                    {
+                        "index": "2",
+                        "subject": "数学",
+                        "type": "解答题",
+                        "title": "老师已手工改判",
+                        "answers": [{
+                            "handwriting": "3",
+                            "is_correct": True,
+                            "ai_is_correct": False,
+                            "reviewed": True,
+                            "needs_review": False,
+                            "review_flags": ["疑似超出五年级数学课标（含初中及以上知识点），已转待复核"],
+                            "right_answer": "3或3√2",
+                            "analysis": "由勾股定理得",
+                        }],
+                    },
+                    {
+                        "index": "3",
+                        "subject": "数学",
+                        "type": "填空题",
+                        "title": "LLM 分歧保留",
+                        "answers": [{
+                            "handwriting": "9:4",
+                            "is_correct": None,
+                            "ai_is_correct": True,
+                            "needs_review": True,
+                            "right_answer": "9:4",
+                            "analysis": "相似比 3:2",
+                            "llm_review": {"model": "vlm", "verdict": False, "agree": False, "reason": "计算有误"},
+                        }],
+                    },
+                ],
+            }],
+        }
+        reapply_post_rules(legacy_result, resolve_profile("math", "g9"))
+        q1_ans = legacy_result["pages"][0]["questions"][0]["answers"][0]
+        q2_ans = legacy_result["pages"][0]["questions"][1]["answers"][0]
+        q3_ans = legacy_result["pages"][0]["questions"][2]["answers"][0]
+
+        self.assertIs(q1_ans["is_correct"], True)
+        self.assertFalse(q1_ans.get("needs_review"))
+        self.assertFalse(q1_ans.get("review_flags"))
+
+        self.assertIs(q2_ans["is_correct"], True)
+        self.assertIs(q2_ans["ai_is_correct"], False)
+        self.assertTrue(q2_ans["reviewed"])
+        self.assertFalse(q2_ans.get("needs_review"))
+        self.assertFalse(q2_ans.get("review_flags"))
+
+        self.assertIsNone(q3_ans["is_correct"])
+        self.assertIs(q3_ans["ai_is_correct"], True)
+        self.assertTrue(q3_ans["needs_review"])
+        self.assertTrue(any("LLM 复核判错" in f for f in q3_ans["review_flags"]))
+        self.assertEqual(len(legacy_result["pages"][0]["teacher_annotations"]), 1)
+        self.assertEqual(legacy_result["review_summary"]["escalated_to_review"], 1)
 
     def test_subjective_questions_escalate_but_objective_questions_stay_judged(self):
         # 语文：阅读理解转待复核，选择题保持直判
@@ -436,10 +525,10 @@ class GradingProfileAPITests(unittest.TestCase):
                 "height": 800,
                 "questions": [{
                     "index": "1",
-                    "subject": "数学",
+                    "subject": "语文",
                     "type": "填空题",
-                    "title": "计算",
-                    "answers": [{"handwriting": "-2", "is_correct": True, "right_answer": "-2", "analysis": "", "box": []}],
+                    "title": "看拼音写词语",
+                    "answers": [{"handwriting": "春天", "is_correct": True, "right_answer": "春天", "analysis": "", "box": []}],
                 }],
             }],
         }, resolve_profile("math", "g1"))
@@ -461,6 +550,73 @@ class GradingProfileAPITests(unittest.TestCase):
         self.assertIs(ans_after["is_correct"], False)
         self.assertIs(ans_after["ai_is_correct"], True)
         self.assertFalse(ans_after["needs_review"])
+
+    def test_patch_batch_profile_updates_grade_and_recomputes_locally(self):
+        with patch.object(self.api.service, "enqueue", return_value=False):
+            created = self.client.post(
+                "/api/batches",
+                data={"title": "相似三角形误选五年级", "subject": "math", "grade": "g5"},
+                files={"files": ("1.png", png_bytes(), "image/png")},
+            )
+        self.assertEqual(created.status_code, 200)
+        batch_id = created.json()["id"]
+        page_id = self.client.get(f"/api/batches/{batch_id}").json()["pages"][0]["id"]
+        legacy_payload = {
+            "status": "DONE",
+            "revision": 2,
+            "stats": {"questions": 1, "answers": 1, "correct": 0, "wrong": 0, "unknown": 1},
+            "profile": resolve_profile("math", "g5").to_dict(),
+            "review_summary": {"flagged_answers": 1, "escalated_to_review": 1, "subject_mismatches": 0},
+            "pages": [{
+                "image_name": "1.png",
+                "width": 600,
+                "height": 800,
+                "questions": [{
+                    "index": "1",
+                    "subject": "数学",
+                    "type": "选择题",
+                    "title": "相似三角形周长比",
+                    "answers": [{
+                        "handwriting": "A",
+                        "is_correct": None,
+                        "ai_is_correct": True,
+                        "needs_review": True,
+                        "review_flags": ["疑似超出五年级数学课标（含初中及以上知识点），已转待复核"],
+                        "right_answer": "A",
+                        "analysis": "相似三角形周长比等于相似比",
+                        "box": [],
+                    }],
+                }],
+            }],
+        }
+        with self.api.service._db() as db:
+            db.execute(
+                "UPDATE pages SET status='done', result=? WHERE id=?",
+                (json.dumps(legacy_payload, ensure_ascii=False), page_id),
+            )
+
+        bad_grade = self.client.patch(f"/api/batches/{batch_id}/profile", json={"grade": "g12"})
+        self.assertEqual(bad_grade.status_code, 400)
+
+        with patch.object(batch_service.marker, "submit_job") as submit_mock:
+            patched = self.client.patch(f"/api/batches/{batch_id}/profile", json={"grade": "g9"})
+            submit_mock.assert_not_called()
+        self.assertEqual(patched.status_code, 200)
+        body = patched.json()
+        self.assertEqual(body["updated_pages"], 1)
+        self.assertEqual(body["batch"]["grade"], "g9")
+        self.assertEqual(body["batch"]["grade_label"], "九年级")
+        self.assertEqual(body["profile"]["grade"], "g9")
+
+        reloaded = self.client.get(f"/api/pages/{page_id}/result").json()
+        self.assertEqual(reloaded["revision"], 3)
+        self.assertEqual(reloaded["profile"]["grade"], "g9")
+        self.assertEqual(reloaded["stats"]["correct"], 1)
+        self.assertEqual(reloaded["stats"]["unknown"], 0)
+        ans = reloaded["pages"][0]["questions"][0]["answers"][0]
+        self.assertIs(ans["is_correct"], True)
+        self.assertFalse(ans.get("needs_review"))
+        self.assertFalse(ans.get("review_flags"))
 
 
 if __name__ == "__main__":

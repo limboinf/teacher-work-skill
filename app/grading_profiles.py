@@ -193,20 +193,19 @@ def resolve_profile(subject: str, grade: str, task_type: str = "general", *,
             default_step = False
             deep_think = False
             coord_assist = True
-            summary = f"{grade_info['label']}数学：快速算式模式（默认关步骤拆解，开启坐标精调），拦截负数/方程等超纲结果。"
+            summary = f"{grade_info['label']}数学：快速算式模式（默认关步骤拆解，开启坐标精调），适配口算与竖式密集空位。"
             rules = (
                 "默认关闭步骤批改、开启坐标精调，适配口算与竖式密集空位",
                 "学科错配自动告警并转待复核",
-                "拦截负数、方程、根号等低年级超纲答案并转待复核",
             )
         elif stage == "primary_high":
             default_step = True
             deep_think = False
             coord_assist = False
-            summary = f"{grade_info['label']}数学：步骤批改模式，核对脱式/方程/应用题过程，提示单位差异并拦截初中以上超纲内容。"
+            summary = f"{grade_info['label']}数学：步骤批改模式，核对脱式/方程/应用题过程并提示单位差异。"
             rules = (
                 "默认开启步骤级批改，适配分数、小数、简易方程与应用题",
-                "学科错配与超纲解析自动转待复核",
+                "学科错配自动告警并转待复核",
                 "数值一致但缺少或差异化单位时给出重点复核提示",
             )
         else:
@@ -323,16 +322,6 @@ _ENGLISH_SUBJECTIVE_PROMPTS = (
 )
 _MATH_PROOF_KEYWORDS = ("证明", "求证", "说明理由", "作图", "画图")
 
-_NEGATIVE_ANSWER_RE = re.compile(r"^\s*[-−]\s*\d")
-_LOW_PRIMARY_ADVANCED_RE = re.compile(
-    r"(\\sqrt|√|\\sin|\\cos|\\tan|一元一次方程|二元一次方程|不等式|勾股定理|二次函数|负数|"
-    r"(?<![a-zA-Z])[xy]\s*=\s*[-−]?\d)",
-    re.IGNORECASE,
-)
-_HIGH_PRIMARY_ADVANCED_RE = re.compile(
-    r"(\\sqrt|√|\\sin|\\cos|\\tan|勾股定理|二次函数|一元二次方程|全等三角形|相似三角形|反比例函数)",
-    re.IGNORECASE,
-)
 _ENGLISH_NORM_RE = re.compile(r"[\s.,!?;:'\"“”‘’。，！？；：]+")
 _UNIT_NUM_RE = re.compile(r"^\s*([-+]?\d+(?:\.\d+)?(?:/\d+)?)\s*([a-zA-Z%℃°\u4e00-\u9fff/²³]*)\s*$")
 
@@ -374,21 +363,6 @@ def _detect_subjective_reason(question: dict, profile: GradingProfile) -> str | 
     return None
 
 
-def _detect_out_of_grade_math(question: dict, answer: dict, profile: GradingProfile) -> str | None:
-    if profile.subject != "math":
-        return None
-    right = _strip_latex(str(answer.get("right_answer") or question.get("right_answer") or ""))
-    analysis = str(answer.get("analysis") or question.get("analysis") or "")
-    combined = f"{right}\n{analysis}"
-    if profile.stage == "primary_low":
-        if _NEGATIVE_ANSWER_RE.match(right) or _LOW_PRIMARY_ADVANCED_RE.search(combined):
-            return f"疑似超出{profile.grade_label}数学课标（含负数/方程/高阶符号），已转待复核"
-    elif profile.stage == "primary_high":
-        if _HIGH_PRIMARY_ADVANCED_RE.search(combined):
-            return f"疑似超出{profile.grade_label}数学课标（含初中及以上知识点），已转待复核"
-    return None
-
-
 def _is_english_case_or_punct_only(answer: dict) -> bool:
     hw = str(answer.get("handwriting") or "").strip()
     ra = str(answer.get("right_answer") or "").strip()
@@ -419,8 +393,8 @@ def _add_flag(target: dict, flag: str) -> None:
 
 def _escalate_to_review(answer: dict, flag: str) -> None:
     _add_flag(answer, flag)
-    answer["needs_review"] = True
     if not answer.get("reviewed"):
+        answer["needs_review"] = True
         answer.setdefault("ai_is_correct", answer.get("is_correct"))
         answer["is_correct"] = None
 
@@ -443,7 +417,8 @@ def apply_post_rules(result: dict, profile: GradingProfile) -> dict:
             if profile.engine == "essay_mark":
                 for answer in answers:
                     _add_flag(answer, f"AI 作文批改建议（{profile.grade_label}{profile.subject_label}），请老师复核")
-                    answer["needs_review"] = True
+                    if not answer.get("reviewed"):
+                        answer["needs_review"] = True
                     flagged_answers += 1
                 continue
 
@@ -464,7 +439,7 @@ def apply_post_rules(result: dict, profile: GradingProfile) -> dict:
 
             for answer in answers:
                 was_correct = answer.get("is_correct")
-                # 6. 识别结果与参考答案自相矛盾（例如判对但 eat≠eats）：先算，后面规则可能改写 is_correct
+                # 5. 识别结果与参考答案自相矛盾（例如判对但 eat≠eats）：先算，后面规则可能改写 is_correct
                 conflict = find_conflict(question, answer, was_correct)
                 if mismatch_flag:
                     _escalate_to_review(answer, mismatch_flag)
@@ -472,20 +447,17 @@ def apply_post_rules(result: dict, profile: GradingProfile) -> dict:
                 if subjective_reason:
                     _escalate_to_review(answer, f"{subjective_reason}，AI 判定仅供参考，已转待复核")
 
-                # 3. 数学分年级超纲拦截
-                out_of_grade = _detect_out_of_grade_math(question, answer, profile)
-                if out_of_grade:
-                    _escalate_to_review(answer, out_of_grade)
-
-                # 4. 英语大小写/标点轻微差异提示（不自动改判，仅标红提醒老师留意）
+                # 3. 英语大小写/标点轻微差异提示（不自动改判，仅标红提醒老师留意）
                 if profile.subject == "english" and answer.get("is_correct") is False and _is_english_case_or_punct_only(answer):
                     _add_flag(answer, f"仅大小写或标点差异，请按{profile.grade_label}英语要求核对")
-                    answer["needs_review"] = True
+                    if not answer.get("reviewed"):
+                        answer["needs_review"] = True
 
-                # 5. 数学单位差异提示
+                # 4. 数学单位差异提示
                 if profile.subject == "math" and answer.get("is_correct") is False and _is_math_unit_only_diff(answer, question):
                     _add_flag(answer, "数值一致但单位写法不同，请老师核对")
-                    answer["needs_review"] = True
+                    if not answer.get("reviewed"):
+                        answer["needs_review"] = True
 
                 if conflict:
                     answer["consistency_conflict"] = True
@@ -504,4 +476,75 @@ def apply_post_rules(result: dict, profile: GradingProfile) -> dict:
         "escalated_to_review": escalated,
         "subject_mismatches": subject_mismatches,
     }
+    return result
+
+
+def _reapply_llm_review(answer: dict) -> None:
+    review = answer.get("llm_review")
+    if not isinstance(review, dict):
+        return
+    if review.get("error"):
+        _add_flag(answer, "LLM 复核未完成，保留 AI 原判")
+        return
+    agree = review.get("agree")
+    if agree is None:
+        _add_flag(answer, "LLM 复核也无法确认，请老师看原图")
+        if not answer.get("reviewed"):
+            answer["needs_review"] = True
+    elif agree is False:
+        cloud = answer["ai_is_correct"] if "ai_is_correct" in answer else answer.get("is_correct")
+        llm = review.get("verdict")
+        reason = str(review.get("reason") or "").strip()
+        verdict_text = {True: "对", False: "错", None: "待定"}
+        _add_flag(
+            answer,
+            f"AI 判{verdict_text.get(cloud, '待定')}，LLM 复核判{verdict_text.get(llm, '待定')}：{reason}".rstrip("："),
+        )
+        if not answer.get("reviewed"):
+            answer["needs_review"] = True
+            answer.setdefault("ai_is_correct", answer.get("is_correct"))
+            answer["is_correct"] = None
+
+
+def reapply_post_rules(result: dict, profile: GradingProfile) -> dict:
+    """原地按新策略重算本地规则（不重新调用云端），保留人工复核与已有 LLM 复核记录。"""
+    if result.get("status") == "FAIL" or result.get("error"):
+        result["profile"] = profile.to_dict()
+        return result
+
+    for page in result.get("pages") or []:
+        for question in page.get("questions") or []:
+            question.pop("review_flags", None)
+            for answer in question.get("answers") or []:
+                answer.pop("review_flags", None)
+                answer.pop("consistency_conflict", None)
+                if answer.get("reviewed"):
+                    answer["needs_review"] = False
+                else:
+                    if "ai_is_correct" in answer:
+                        answer["is_correct"] = answer.pop("ai_is_correct")
+                    answer["needs_review"] = False
+
+    apply_post_rules(result, profile)
+
+    flagged_answers = 0
+    escalated = 0
+    for page in result.get("pages") or []:
+        for question in page.get("questions") or []:
+            for answer in question.get("answers") or []:
+                _reapply_llm_review(answer)
+                if answer.get("review_flags"):
+                    flagged_answers += 1
+                if (
+                    not answer.get("reviewed")
+                    and "ai_is_correct" in answer
+                    and answer.get("ai_is_correct") is not None
+                    and answer.get("is_correct") is None
+                ):
+                    escalated += 1
+
+    summary = result.get("review_summary") or {}
+    summary["flagged_answers"] = flagged_answers
+    summary["escalated_to_review"] = escalated
+    result["review_summary"] = summary
     return result

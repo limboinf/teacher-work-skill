@@ -121,6 +121,7 @@ export function GradingBatch({
             {current && current.status === 'done' ? (
               <PaperEditor
                 key={`${current.id}-${readOnly}`}
+                batchId={batchId}
                 pageId={current.id}
                 readOnly={readOnly}
               />

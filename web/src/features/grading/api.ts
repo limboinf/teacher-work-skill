@@ -345,6 +345,11 @@ export const gradingApi = {
     return request<BatchSummary[]>(`/api/batches${suffix}`)
   },
   getBatch: (id: string) => request<Batch>(`/api/batches/${id}`),
+  updateBatchProfile: (batchId: string, body: { grade: GradeId }) =>
+    request<{ batch: Batch; profile: GradingProfile; updated_pages: number }>(
+      `/api/batches/${batchId}/profile`,
+      json('PATCH', body)
+    ),
   createBatch: ({
     files,
     title,

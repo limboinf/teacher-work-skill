@@ -214,4 +214,69 @@ describe('read-only school grading detail', () => {
     await expect.element(screen.getByText('看拼音写词语')).toBeInTheDocument()
     await expect.element(screen.getByText('1 + 1')).not.toBeInTheDocument()
   })
+
+  it('allows switching batch grade inline from the profile card and hides it when read-only', async () => {
+    const g5Profile = {
+      subject: 'math' as const,
+      subject_label: '数学',
+      grade: 'g5' as const,
+      grade_label: '五年级',
+      stage: 'primary_high' as const,
+      stage_label: '小学高年级',
+      task_type: 'general' as const,
+      task_type_label: '常规作业 / 试卷',
+      engine: 'question_mark' as const,
+      step_correction: true,
+      default_step_correction: true,
+      enable_deep_think: false,
+      use_coord_assist: false,
+      enable_image_crop: false,
+      knowledge_points: true,
+      true_answer: true,
+      structure_and_content: false,
+      summary: '五年级数学：步骤批改模式',
+      rules: [],
+    }
+    vi.spyOn(gradingApi, 'getResult').mockResolvedValue({
+      ...result,
+      profile: g5Profile,
+    })
+    const updateProfile = vi
+      .spyOn(gradingApi, 'updateBatchProfile')
+      .mockResolvedValue({
+        batch: {} as never,
+        profile: {
+          ...g5Profile,
+          grade: 'g9',
+          grade_label: '九年级',
+          stage: 'middle',
+          stage_label: '初中',
+        },
+        updated_pages: 1,
+      })
+
+    const readOnlyScreen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperEditor batchId='b1' pageId='page1' readOnly />
+      </QueryClientProvider>
+    )
+    await expect
+      .element(readOnlyScreen.getByRole('button', { name: '改年级' }))
+      .not.toBeInTheDocument()
+    await readOnlyScreen.unmount()
+
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperEditor batchId='b1' pageId='page1' />
+      </QueryClientProvider>
+    )
+    await userEvent.click(screen.getByRole('button', { name: '改年级' }))
+    await userEvent.click(screen.getByRole('combobox', { name: '切换批次年级' }))
+    await userEvent.click(screen.getByRole('option', { name: '九年级' }))
+    await userEvent.click(screen.getByRole('button', { name: '应用' }))
+
+    await vi.waitFor(() =>
+      expect(updateProfile).toHaveBeenCalledWith('b1', { grade: 'g9' })
+    )
+  })
 })

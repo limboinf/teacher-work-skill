@@ -151,6 +151,40 @@ def get_batch(batch_id: str, identity: Identity = Depends(teacher_identity)):
     }
 
 
+class BatchProfileUpdate(BaseModel):
+    grade: str
+
+
+@app.patch("/api/batches/{batch_id}/profile")
+def update_batch_profile(
+    batch_id: str,
+    body: BatchProfileUpdate,
+    identity: Identity = Depends(teacher_identity),
+):
+    _batch_or_404(batch_id, identity)
+    try:
+        updated = service.update_batch_profile(
+            batch_id,
+            grade=body.grade,
+            school_id=identity.school_id,
+            owner_user_id=identity.user_id,
+        )
+    except ValueError as error:
+        message = str(error)
+        status = 409 if "正在批改" in message else 404 if "不存在" in message else 400
+        raise HTTPException(status, message) from None
+    batch = updated["batch"]
+    return {
+        "batch": {
+            **_describe_batches([batch], identity)[0],
+            "pages": [_public_page(p) for p in batch["pages"]],
+            "running": service.is_running(batch_id),
+        },
+        "profile": updated["profile"],
+        "updated_pages": updated["updated_pages"],
+    }
+
+
 @app.post("/api/batches/{batch_id}/start")
 def start_batch(batch_id: str, identity: Identity = Depends(teacher_identity)):
     _batch_or_404(batch_id, identity)

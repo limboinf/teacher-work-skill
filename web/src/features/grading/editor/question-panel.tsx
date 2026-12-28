@@ -6,13 +6,26 @@ import {
   Eye,
   HelpCircle,
   Info,
+  Loader2,
   ShieldAlert,
   X,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  FALLBACK_GRADES,
   type EssayReview,
+  type GradeId,
   type GradingProfile,
   type LlmReview,
   type LlmSummary,
@@ -36,7 +49,18 @@ type QuestionPanelProps = {
   onSelect: (key: string) => void
   onSetVerdict: (qi: number, ai: number, value: boolean | null) => void
   onSetMark: (qi: number, ai: number, mark: MarkPlacement) => void
+  onChangeGrade?: (grade: GradeId) => Promise<void> | void
+  changingGrade?: boolean
 }
+
+const GRADE_GROUPS = (['primary_low', 'primary_high', 'middle'] as const).map(
+  (stage) => ({
+    stage,
+    label:
+      FALLBACK_GRADES.find((g) => g.stage === stage)?.stage_label ?? stage,
+    items: FALLBACK_GRADES.filter((g) => g.stage === stage),
+  })
+)
 
 // 把云端返回的 LaTeX 片段转成易读文本，面板里够用
 const LATEX_SYMBOLS: Record<string, string> = {
@@ -152,9 +176,13 @@ export function QuestionPanel({
   onSelect,
   onSetVerdict,
   onSetMark,
+  onChangeGrade,
+  changingGrade = false,
 }: QuestionPanelProps) {
   const refs = useRef(new Map<string, HTMLDivElement>())
   const [filterMode, setFilterMode] = useState<'all' | 'attention'>('all')
+  const [editingGrade, setEditingGrade] = useState(false)
+  const [nextGrade, setNextGrade] = useState<GradeId>(profile?.grade ?? 'g5')
 
   useEffect(() => {
     if (selectedAnswer)
@@ -163,18 +191,93 @@ export function QuestionPanel({
         ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [selectedAnswer])
 
+  const renderProfileCard = () => {
+    if (!profile) return null
+    return (
+      <div className='space-y-1.5 rounded-lg border bg-muted/40 p-2.5 text-xs'>
+        <div className='flex items-center justify-between gap-2'>
+          <div className='font-medium text-foreground'>
+            {profile.grade_label} · {profile.subject_label}
+            {profile.task_type === 'essay' ? ' · 作文批改' : ''}
+          </div>
+          {!readOnly && onChangeGrade && !editingGrade && (
+            <button
+              type='button'
+              className='text-[11px] text-primary hover:underline'
+              onClick={() => {
+                setNextGrade(profile.grade)
+                setEditingGrade(true)
+              }}
+            >
+              改年级
+            </button>
+          )}
+        </div>
+        <p className='leading-relaxed text-muted-foreground'>
+          {profile.summary}
+        </p>
+        {!readOnly && onChangeGrade && editingGrade && (
+          <div className='space-y-1.5 border-t pt-2'>
+            <div className='flex items-center gap-1.5'>
+              <Select
+                value={nextGrade}
+                onValueChange={(v) => setNextGrade(v as GradeId)}
+                disabled={changingGrade}
+              >
+                <SelectTrigger
+                  aria-label='切换批次年级'
+                  className='h-7 flex-1 bg-background text-xs'
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {GRADE_GROUPS.map((group) => (
+                    <SelectGroup key={group.stage}>
+                      <SelectLabel>{group.label}</SelectLabel>
+                      {group.items.map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size='sm'
+                className='h-7 px-2 text-xs'
+                disabled={changingGrade}
+                onClick={async () => {
+                  await onChangeGrade(nextGrade)
+                  setEditingGrade(false)
+                }}
+              >
+                {changingGrade && <Loader2 className='size-3 animate-spin' />}
+                应用
+              </Button>
+              <Button
+                size='sm'
+                variant='ghost'
+                className='h-7 px-2 text-xs'
+                disabled={changingGrade}
+                onClick={() => setEditingGrade(false)}
+              >
+                取消
+              </Button>
+            </div>
+            <p className='text-[11px] text-muted-foreground'>
+              仅本地重算规则并保留已保存笔迹，不重新计费。
+            </p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
   if (!questions.length) {
     return (
       <div className='space-y-3 p-4 text-sm text-muted-foreground'>
-        {profile && (
-          <div className='rounded-lg border bg-muted/40 p-2.5 text-xs leading-relaxed'>
-            <div className='font-medium text-foreground'>
-              {profile.grade_label} · {profile.subject_label}
-              {profile.task_type === 'essay' ? ' · 作文批改' : ''}
-            </div>
-            <p className='mt-1'>{profile.summary}</p>
-          </div>
-        )}
+        {renderProfileCard()}
         {essayReview && <EssayReviewCard review={essayReview} />}
         <p>
           {readOnly
@@ -188,11 +291,7 @@ export function QuestionPanel({
   const isAttentionItem = (qi: number, ai: number) => {
     const answer = questions[qi]?.answers[ai]
     const value = verdictOf(qi, ai)
-    return (
-      value !== true ||
-      Boolean(answer?.needs_review) ||
-      Boolean(answer?.review_flags?.length)
-    )
+    return value !== true || Boolean(answer?.needs_review)
   }
 
   const attentionCount = questions.reduce(
@@ -204,17 +303,7 @@ export function QuestionPanel({
   return (
     <ScrollArea className='h-full'>
       <div className='space-y-4 p-3'>
-        {profile && (
-          <div className='space-y-1 rounded-lg border bg-muted/40 p-2.5 text-xs'>
-            <div className='font-medium'>
-              {profile.grade_label} · {profile.subject_label}
-              {profile.task_type === 'essay' ? ' · 作文批改' : ''}
-            </div>
-            <p className='leading-relaxed text-muted-foreground'>
-              {profile.summary}
-            </p>
-          </div>
-        )}
+        {renderProfileCard()}
 
         {essayReview && <EssayReviewCard review={essayReview} />}
 

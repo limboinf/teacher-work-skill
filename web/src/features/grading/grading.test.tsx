@@ -60,7 +60,7 @@ const mockOptions: GradingOptions = {
       knowledge_points: true,
       true_answer: true,
       structure_and_content: false,
-      summary: '一年级数学：快速算式模式，拦截超纲结果。',
+      summary: '一年级数学：快速算式模式（默认关步骤拆解，开启坐标精调）。',
       rules: ['坐标精调'],
     },
     'math:g7:general': {

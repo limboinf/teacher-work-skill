@@ -30,6 +30,7 @@ from .grading_profiles import (
     NoopReviewer,
     SecondaryReviewer,
     apply_post_rules,
+    reapply_post_rules,
     resolve_profile,
 )
 from . import homework_marker as marker
@@ -500,6 +501,55 @@ class BatchService:
         with self._db() as db:
             row = db.execute("SELECT value FROM service_state WHERE key='active_batch'").fetchone()
         return bool(row and row["value"] == batch_id)
+
+    def update_batch_profile(self, batch_id: str, *, grade: str,
+                             school_id: str | None = None,
+                             owner_user_id: str | None = None) -> dict:
+        """原地修改批次年级并本地重算已完成页的规则（不重新调云端）。"""
+        if (school_id is None) != (owner_user_id is None):
+            raise ValueError("批次归属不完整")
+        with _REGISTRY_LOCK, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if school_id is not None:
+                row = db.execute(
+                    "SELECT * FROM batches WHERE id=? AND school_id=? AND owner_user_id=?",
+                    (batch_id, school_id, owner_user_id),
+                ).fetchone()
+            else:
+                row = db.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+            if row is None:
+                raise ValueError("批次不存在")
+            if self.is_running(batch_id):
+                raise ValueError("批次正在批改中，请等待完成后再切换年级")
+            batch = dict(row)
+            subject = batch.get("subject")
+            if not subject:
+                raise ValueError("历史导入批次未绑定学科，不支持切换年级")
+            task_type = batch.get("task_type") or "general"
+            step_override = True if batch.get("mode") == "step" else False if batch.get("mode") == "standard" else None
+            profile = resolve_profile(subject, grade, task_type, step_correction=step_override)
+            if profile.engine != (batch.get("engine") or "question_mark"):
+                raise ValueError("不支持在常规批改与作文批改之间切换")
+
+            db.execute("UPDATE batches SET grade=? WHERE id=?", (profile.grade, batch_id))
+            pages = db.execute("SELECT id, status, result FROM pages WHERE batch_id=?", (batch_id,)).fetchall()
+            updated_pages = 0
+            for page in pages:
+                if page["status"] != "done" or not page["result"]:
+                    continue
+                result = json.loads(page["result"])
+                reapply_post_rules(result, profile)
+                result["revision"] = result.get("revision", 0) + 1
+                db.execute(
+                    "UPDATE pages SET result=? WHERE id=?",
+                    (json.dumps(_recount(result), ensure_ascii=False), page["id"]),
+                )
+                updated_pages += 1
+        return {
+            "batch": self.get_batch(batch_id, school_id=school_id, owner_user_id=owner_user_id),
+            "profile": profile.to_dict(),
+            "updated_pages": updated_pages,
+        }
 
     def retry_page(self, page_id: str, allow_resubmit: bool = False) -> None:
         with _REGISTRY_LOCK, self._db() as db:

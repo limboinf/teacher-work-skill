@@ -26,6 +26,7 @@ import {
   ApiError,
   DEFAULT_MARK,
   type EssayReview,
+  type GradeId,
   type MarkPlacement,
   type PageResult,
   gradingApi,
@@ -46,9 +47,11 @@ const essayScoreText = (review?: EssayReview | null) => {
 }
 
 export function PaperEditor({
+  batchId,
   pageId,
   readOnly = false,
 }: {
+  batchId?: string
   pageId: string
   readOnly?: boolean
 }) {
@@ -75,6 +78,7 @@ export function PaperEditor({
   return (
     <EditorSession
       key={`${pageId}-${data.revision}`}
+      batchId={batchId}
       result={data}
       readOnly={readOnly}
     />
@@ -130,9 +134,11 @@ function readDraft(key: string): Snapshot | null {
 }
 
 function EditorSession({
+  batchId,
   result,
   readOnly,
 }: {
+  batchId?: string
   result: PageResult
   readOnly: boolean
 }) {
@@ -175,6 +181,7 @@ function EditorSession({
   // 窄屏和平板：题目面板收进右侧抽屉
   const [panelOpen, setPanelOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [changingGrade, setChangingGrade] = useState(false)
 
   const serverVerdict = (qi: number, ai: number) =>
     questions[qi]?.answers[ai]?.is_correct ?? null
@@ -343,6 +350,28 @@ function EditorSession({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const changeGrade = async (targetGrade: GradeId) => {
+    if (readOnly || !batchId || changingGrade) return
+    if (dirty) {
+      toast.warning('当前页有未保存的修改，请先保存后再切换年级')
+      return
+    }
+    setChangingGrade(true)
+    try {
+      const updated = await gradingApi.updateBatchProfile(batchId, {
+        grade: targetGrade,
+      })
+      toast.success(
+        `已切换为${updated.profile.grade_label}并本地重算规则（不重新计费）`
+      )
+      await queryClient.invalidateQueries({ queryKey: ['grading'] })
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : '切换年级失败')
+    } finally {
+      setChangingGrade(false)
+    }
+  }
+
   const panelProps = {
     readOnly,
     profile: result.profile,
@@ -355,6 +384,8 @@ function EditorSession({
     selectedAnswer,
     onSetVerdict: setVerdict,
     onSetMark: setMark,
+    onChangeGrade: readOnly || !batchId ? undefined : changeGrade,
+    changingGrade,
   }
 
   const counts = questions.reduce(
