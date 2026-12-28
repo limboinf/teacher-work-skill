@@ -36,13 +36,10 @@ describe('Initial password change', () => {
     const screen = await renderForm()
     await userEvent.fill(screen.getByLabelText('当前密码'), 'initial-password')
     await userEvent.fill(
-      screen.getByLabelText('新密码（至少 12 位）'),
-      'my-new-password1'
+      screen.getByLabelText('新密码（至少 8 位）'),
+      'newpass1'
     )
-    await userEvent.fill(
-      screen.getByLabelText('再次输入新密码'),
-      'my-new-password2'
-    )
+    await userEvent.fill(screen.getByLabelText('再次输入新密码'), 'newpass2')
     await userEvent.click(screen.getByRole('button', { name: '保存新密码' }))
     await expect
       .element(screen.getByRole('alert'))
@@ -61,13 +58,10 @@ describe('Initial password change', () => {
     const screen = await renderForm()
     await userEvent.fill(screen.getByLabelText('当前密码'), 'initial-password')
     await userEvent.fill(
-      screen.getByLabelText('新密码（至少 12 位）'),
-      'my-new-password1'
+      screen.getByLabelText('新密码（至少 8 位）'),
+      'newpass1'
     )
-    await userEvent.fill(
-      screen.getByLabelText('再次输入新密码'),
-      'my-new-password1'
-    )
+    await userEvent.fill(screen.getByLabelText('再次输入新密码'), 'newpass1')
     await userEvent.click(screen.getByRole('button', { name: '保存新密码' }))
     await vi.waitFor(() =>
       expect(navigate).toHaveBeenCalledWith({ to: '/grading', replace: true })

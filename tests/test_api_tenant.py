@@ -46,7 +46,11 @@ class TenantAPITests(unittest.TestCase):
         resources = []
         for client in (cls.clients[0], cls.clients[1], cls.manager_clients[0]):
             with patch.object(cls.api.service, "enqueue", return_value=False):
-                result = client.post("/api/batches", files={"files": ("synthetic.png", image.getvalue(), "image/png")})
+                result = client.post(
+                    "/api/batches",
+                    data={"subject": "math", "grade": "g7"},
+                    files={"files": ("synthetic.png", image.getvalue(), "image/png")},
+                )
             assert result.status_code == 200, result.text
             batch_id = result.json()["id"]
             page_id = client.get(f"/api/batches/{batch_id}").json()["pages"][0]["id"]

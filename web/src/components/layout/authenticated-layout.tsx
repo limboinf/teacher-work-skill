@@ -7,7 +7,6 @@ import { SearchProvider } from '@/context/search-provider'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { AppSidebar } from '@/components/layout/app-sidebar'
 import { SkipToMain } from '@/components/skip-to-main'
-import { AssistantPanel } from '@/features/assistant/assistant-panel'
 
 type AuthenticatedLayoutProps = {
   children?: React.ReactNode
@@ -38,7 +37,6 @@ export function AuthenticatedLayout({ children }: AuthenticatedLayoutProps) {
           >
             {children ?? <Outlet />}
           </SidebarInset>
-          {user && user.role !== 'platform_admin' && <AssistantPanel />}
         </SidebarProvider>
       </LayoutProvider>
     </SearchProvider>

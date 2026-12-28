@@ -61,4 +61,19 @@ describe('Same-origin API transport', () => {
       window.removeEventListener('auth-expired', expired)
     }
   })
+  it('surfaces the first FastAPI validation message when detail is a list', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          detail: [{ msg: 'String should have at least 8 characters' }],
+        }),
+        { status: 422 }
+      )
+    )
+    await expect(
+      request('/api/auth/change-password', json('POST', {}))
+    ).rejects.toEqual(
+      new ApiError('String should have at least 8 characters', 422)
+    )
+  })
 })

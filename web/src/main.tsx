@@ -15,10 +15,6 @@ import {
 } from '@/stores/auth-store'
 import { ApiError } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { useAssignments } from '@/features/assignments/store'
-import { useAssistant } from '@/features/assistant/store'
-import { useAttendance } from '@/features/attendance/store'
-import { useRoster } from '@/features/students/store'
 import { DirectionProvider } from './context/direction-provider'
 import { FontProvider } from './context/font-provider'
 import { ThemeProvider } from './context/theme-provider'
@@ -94,13 +90,6 @@ useAuthStore.subscribe((state, previous) => {
   if (identityKey(state.auth.user) === identityKey(previous.auth.user)) return
   queryClient.clear()
   if (previous.auth.user) clearPrivateDrafts()
-  for (const message of useAssistant.getState().messages) {
-    message.images.forEach((url) => URL.revokeObjectURL(url))
-  }
-  useAssistant.setState(useAssistant.getInitialState())
-  useAssignments.setState(useAssignments.getInitialState())
-  useAttendance.setState(useAttendance.getInitialState())
-  useRoster.setState(useRoster.getInitialState())
 })
 window.addEventListener('storage', (event) => {
   if (event.key !== 'teacher-auth-event') return

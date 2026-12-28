@@ -3,7 +3,122 @@ import { request, json } from '@/lib/api'
 
 export { ApiError } from '@/lib/api'
 
-// 批改后端（api.py）的类型与请求；字段与 BatchService 的持久化结构一一对应。
+// 批改后端（api.py / grading_profiles.py）的类型与请求；字段与持久化结构一一对应。
+
+export type SubjectId = 'math' | 'chinese' | 'english'
+
+export type GradeId =
+  | 'g1'
+  | 'g2'
+  | 'g3'
+  | 'g4'
+  | 'g5'
+  | 'g6'
+  | 'g7'
+  | 'g8'
+  | 'g9'
+
+export type StageId = 'primary_low' | 'primary_high' | 'middle'
+
+export type TaskTypeId = 'general' | 'essay'
+
+export type SubjectOption = { id: SubjectId; label: string }
+
+export type GradeOption = {
+  id: GradeId
+  label: string
+  stage: StageId
+  stage_label: string
+}
+
+export type TaskTypeOption = {
+  id: TaskTypeId
+  label: string
+  subjects: SubjectId[]
+}
+
+export type GradingProfile = {
+  subject: SubjectId
+  subject_label: string
+  grade: GradeId
+  grade_label: string
+  stage: StageId
+  stage_label: string
+  task_type: TaskTypeId
+  task_type_label: string
+  engine: 'question_mark' | 'essay_mark'
+  step_correction: boolean
+  default_step_correction: boolean
+  enable_deep_think: boolean
+  use_coord_assist: boolean
+  enable_image_crop: boolean
+  knowledge_points: boolean
+  true_answer: boolean
+  structure_and_content: boolean
+  summary: string
+  rules: string[]
+}
+
+export type GradingOptions = {
+  subjects: SubjectOption[]
+  grades: GradeOption[]
+  task_types: TaskTypeOption[]
+  profiles: Record<string, GradingProfile>
+}
+
+export type ReviewSummary = {
+  flagged_answers: number
+  escalated_to_review: number
+  subject_mismatches: number
+}
+
+// 多模态 LLM 的第二意见；agree=null 表示模型也无法确认
+export type LlmReview = {
+  model?: string
+  verdict?: boolean | null
+  confidence?: 'high' | 'medium' | 'low'
+  student_answer?: string
+  reference_answer?: string
+  reason?: string
+  solution?: string
+  agree?: boolean | null
+  error?: string
+}
+
+export type LlmSummary = {
+  model?: string
+  reviewed?: number
+  agreed?: number
+  disagreed?: number
+  unclear?: number
+  failed?: number
+  error?: string
+}
+
+export type EssayIssue = {
+  type: string
+  origin: string
+  replace: string
+  message: string
+}
+
+export type EssayReview = {
+  status: 'done' | 'failed'
+  model?: string
+  title?: string
+  full_score: number | null
+  total?: number | null
+  level?: string | null
+  dimensions?: {
+    name: string
+    max: number | null
+    score: number | null
+    comment: string
+  }[]
+  comment?: string
+  extra_issues?: EssayIssue[]
+  error?: string
+}
 
 export type PageStatus =
   | 'pending'
@@ -21,7 +136,17 @@ export type BatchSummary = {
   id: string
   title: string
   created_at: string
-  mode: 'standard' | 'step' | 'imported'
+  mode: 'standard' | 'step' | 'essay' | 'imported'
+  subject?: SubjectId | null
+  subject_label?: string | null
+  grade?: GradeId | null
+  grade_label?: string | null
+  stage?: StageId | null
+  stage_label?: string | null
+  task_type?: TaskTypeId | null
+  task_type_label?: string | null
+  engine?: 'question_mark' | 'essay_mark' | null
+  profile_summary?: string | null
   total: number
   done: number
   failed: number
@@ -66,14 +191,20 @@ export type Answer = {
   analysis: string
   box: Point[]
   reviewed?: boolean
+  needs_review?: boolean
+  review_flags?: string[]
+  consistency_conflict?: boolean
+  llm_review?: LlmReview
   mark?: MarkPlacement
 }
 
 export type Question = {
   index: string
+  subject?: string
   type: string
   title: string
   knowledge_points: string[]
+  review_flags?: string[]
   answers: Answer[]
 }
 
@@ -113,6 +244,10 @@ export type PageResult = {
   status: PageStatus
   revision: number
   stats: Record<string, number>
+  profile?: GradingProfile | null
+  review_summary?: ReviewSummary | null
+  llm_summary?: LlmSummary | null
+  essay_review?: EssayReview | null
   pages: ResultPage[]
 }
 
@@ -127,6 +262,73 @@ export type MarkChange = MarkPlacement & {
   answer_index: number
 }
 
+export type CreateBatchParams = {
+  files: File[]
+  title: string
+  subject: SubjectId
+  grade: GradeId
+  taskType: TaskTypeId
+  stepCorrection?: boolean
+  essayFullScore?: number
+}
+
+export const FALLBACK_SUBJECTS: SubjectOption[] = [
+  { id: 'math', label: '数学' },
+  { id: 'chinese', label: '语文' },
+  { id: 'english', label: '英语' },
+]
+
+export const FALLBACK_GRADES: GradeOption[] = [
+  {
+    id: 'g1',
+    label: '一年级',
+    stage: 'primary_low',
+    stage_label: '小学低年级',
+  },
+  {
+    id: 'g2',
+    label: '二年级',
+    stage: 'primary_low',
+    stage_label: '小学低年级',
+  },
+  {
+    id: 'g3',
+    label: '三年级',
+    stage: 'primary_low',
+    stage_label: '小学低年级',
+  },
+  {
+    id: 'g4',
+    label: '四年级',
+    stage: 'primary_high',
+    stage_label: '小学高年级',
+  },
+  {
+    id: 'g5',
+    label: '五年级',
+    stage: 'primary_high',
+    stage_label: '小学高年级',
+  },
+  {
+    id: 'g6',
+    label: '六年级',
+    stage: 'primary_high',
+    stage_label: '小学高年级',
+  },
+  { id: 'g7', label: '七年级', stage: 'middle', stage_label: '初中' },
+  { id: 'g8', label: '八年级', stage: 'middle', stage_label: '初中' },
+  { id: 'g9', label: '九年级', stage: 'middle', stage_label: '初中' },
+]
+
+export const FALLBACK_TASK_TYPES: TaskTypeOption[] = [
+  {
+    id: 'general',
+    label: '常规作业 / 试卷',
+    subjects: ['math', 'chinese', 'english'],
+  },
+  { id: 'essay', label: '作文批改', subjects: ['chinese', 'english'] },
+]
+
 export const gradingKey = (...parts: string[]) => [
   'grading',
   identityKey(useAuthStore.getState().auth.user),
@@ -134,13 +336,36 @@ export const gradingKey = (...parts: string[]) => [
 ]
 
 export const gradingApi = {
-  listBatches: () => request<BatchSummary[]>('/api/batches'),
+  getOptions: () => request<GradingOptions>('/api/grading/options'),
+  listBatches: (filters?: { subject?: string; grade?: string }) => {
+    const query = new URLSearchParams()
+    if (filters?.subject) query.set('subject', filters.subject)
+    if (filters?.grade) query.set('grade', filters.grade)
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<BatchSummary[]>(`/api/batches${suffix}`)
+  },
   getBatch: (id: string) => request<Batch>(`/api/batches/${id}`),
-  createBatch: (files: File[], title: string, stepCorrection: boolean) => {
+  createBatch: ({
+    files,
+    title,
+    subject,
+    grade,
+    taskType,
+    stepCorrection,
+    essayFullScore,
+  }: CreateBatchParams) => {
     const form = new FormData()
     files.forEach((f) => form.append('files', f))
     form.append('title', title)
-    form.append('step_correction', String(stepCorrection))
+    form.append('subject', subject)
+    form.append('grade', grade)
+    form.append('task_type', taskType)
+    if (taskType === 'general' && stepCorrection !== undefined) {
+      form.append('step_correction', String(stepCorrection))
+    }
+    if (taskType === 'essay' && essayFullScore) {
+      form.append('essay_full_score', String(essayFullScore))
+    }
     return request<{ id: string }>('/api/batches', {
       method: 'POST',
       body: form,
@@ -181,6 +406,17 @@ export const pageStatusLabel: Record<PageStatus, string> = {
   done: '已批改',
   failed: '批改失败',
   uncertain: '提交状态未知',
+}
+
+export function batchProfileLabel(
+  batch: Pick<
+    BatchSummary,
+    'grade_label' | 'subject_label' | 'task_type' | 'task_type_label'
+  >
+) {
+  if (!batch.subject_label || !batch.grade_label) return null
+  const base = `${batch.grade_label} · ${batch.subject_label}`
+  return batch.task_type === 'essay' ? `${base} · 作文` : base
 }
 
 // 缺少归属时保持只读，避免旧响应或未载入状态意外开放编辑。

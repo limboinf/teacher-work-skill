@@ -22,6 +22,16 @@ import warnings
 from PIL import Image
 
 from .annotations import validate_annotations
+from .grading_profiles import (
+    GRADE_MAP,
+    SUBJECT_MAP,
+    TASK_TYPE_MAP,
+    GradingProfile,
+    NoopReviewer,
+    SecondaryReviewer,
+    apply_post_rules,
+    resolve_profile,
+)
 from . import homework_marker as marker
 
 SUBMIT_INTERVAL = 6.2
@@ -33,6 +43,9 @@ DEFAULT_ETA_SECONDS = 60
 # 进度字段：提交时识别出的题数、云端状态（WAIT/RUN）、提交与完成时刻。
 _PROGRESS_COLUMNS = {"question_count": "INTEGER", "cloud_status": "TEXT",
                      "submitted_at": "TEXT", "finished_at": "TEXT"}
+_BATCH_PROFILE_COLUMNS = {"subject": "TEXT", "grade": "TEXT",
+                          "task_type": "TEXT", "engine": "TEXT",
+                          "essay_full_score": "INTEGER"}
 _PAGE_FIELDS = ("id,batch_id,position,name,status,job_id,error,reviewed,image_path,"
                 "width,height," + ",".join(_PROGRESS_COLUMNS))
 _STATS = ("questions", "answers", "correct", "wrong", "unknown")
@@ -83,10 +96,11 @@ def _validate_image(data: bytes) -> tuple[str, int, int]:
 class BatchService:
     """SQLite 是任务真相来源；进程锁保证同一根目录最多一个执行者。"""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, secondary_reviewer: SecondaryReviewer | None = None):
         self.root = Path(root).expanduser().resolve()
         self.root.mkdir(parents=True, exist_ok=True)
         self.db_path = self.root / "batches.sqlite3"
+        self.secondary_reviewer: SecondaryReviewer = secondary_reviewer or NoopReviewer()
         with self._db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS batches (
@@ -113,7 +127,11 @@ class BatchService:
             for column in ("school_id", "owner_user_id"):
                 if column not in batch_columns:
                     db.execute(f"ALTER TABLE batches ADD COLUMN {column} TEXT")
+            for name, kind in _BATCH_PROFILE_COLUMNS.items():
+                if name not in batch_columns:
+                    db.execute(f"ALTER TABLE batches ADD COLUMN {name} {kind}")
             db.execute("CREATE INDEX IF NOT EXISTS batches_owner_idx ON batches(school_id, owner_user_id)")
+            db.execute("CREATE INDEX IF NOT EXISTS batches_subject_grade_idx ON batches(subject, grade)")
             existing = {row["name"] for row in db.execute("PRAGMA table_info(pages)")}
             for name, kind in _PROGRESS_COLUMNS.items():
                 if name not in existing:
@@ -162,22 +180,80 @@ class BatchService:
                 WHERE status IN ('submitting','polling') AND job_id IS NOT NULL AND job_id!=''""",
                        ("上次查询中断，可继续查询原任务。",))
 
+    @staticmethod
+    def _enrich_batch(batch: dict) -> dict:
+        subject = batch.get("subject")
+        grade = batch.get("grade")
+        task_type = batch.get("task_type") or "general"
+        engine = batch.get("engine") or ("essay_mark" if task_type == "essay" else "question_mark")
+        sub_info = SUBJECT_MAP.get(subject or "")
+        grade_info = GRADE_MAP.get(grade or "")
+        task_info = TASK_TYPE_MAP.get(task_type)
+        profile_summary = None
+        if sub_info and grade_info:
+            try:
+                step_override = True if batch.get("mode") == "step" else False if batch.get("mode") == "standard" else None
+                profile_summary = resolve_profile(subject, grade, task_type, step_correction=step_override).summary
+            except ValueError:
+                profile_summary = None
+        return {
+            **batch,
+            "subject": subject,
+            "subject_label": sub_info["label"] if sub_info else None,
+            "grade": grade,
+            "grade_label": grade_info["label"] if grade_info else None,
+            "stage": grade_info["stage"] if grade_info else None,
+            "stage_label": grade_info["stage_label"] if grade_info else None,
+            "task_type": task_type,
+            "task_type_label": task_info["label"] if task_info else None,
+            "engine": engine,
+            "profile_summary": profile_summary,
+        }
+
     def create_batch(self, title: str, uploads: list[tuple[str, bytes]],
-                     step_correction: bool = False, *, school_id: str | None = None,
+                     step_correction: bool | None = None, *,
+                     subject: str | None = None, grade: str | None = None,
+                     task_type: str = "general",
+                     essay_full_score: int | None = None,
+                     school_id: str | None = None,
                      owner_user_id: str | None = None) -> str:
         if (school_id is None) != (owner_user_id is None):
             raise ValueError("批次归属不完整")
         if not uploads:
             raise ValueError("请至少上传一张图片")
+        if essay_full_score is not None and not (isinstance(essay_full_score, int)
+                                                 and 1 <= essay_full_score <= 150):
+            raise ValueError("作文满分须为 1–150 的整数")
+        profile: GradingProfile | None = None
+        if subject is not None or grade is not None or (task_type and task_type != "general"):
+            profile = resolve_profile(subject or "", grade or "", task_type, step_correction=step_correction)
+            mode = "essay" if profile.engine == "essay_mark" else ("step" if profile.step_correction else "standard")
+            stored_subject = profile.subject
+            stored_grade = profile.grade
+            stored_task_type = profile.task_type
+            stored_engine = profile.engine
+            stored_full_score = essay_full_score if profile.engine == "essay_mark" else None
+        else:
+            mode = "step" if bool(step_correction) else "standard"
+            stored_subject = None
+            stored_grade = None
+            stored_task_type = "general"
+            stored_engine = "question_mark"
+            stored_full_score = None
         validated = [(name, data, _validate_image(data)) for name, data in uploads]
         batch_id = uuid.uuid4().hex
         directory = self.root / "batches" / batch_id
         directory.mkdir(parents=True)
         try:
             with self._db() as db:
-                db.execute("INSERT INTO batches (id,title,created_at,mode,school_id,owner_user_id) VALUES (?,?,?,?,?,?)",
+                db.execute("""INSERT INTO batches
+                    (id,title,created_at,mode,school_id,owner_user_id,subject,grade,task_type,engine,
+                     essay_full_score)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                            (batch_id, title.strip() or "未命名批次", _now(),
-                            "step" if step_correction else "standard", school_id, owner_user_id))
+                            mode, school_id, owner_user_id,
+                            stored_subject, stored_grade, stored_task_type, stored_engine,
+                            stored_full_score))
                 for position, (name, data, (ext, width, height)) in enumerate(validated):
                     page_id = uuid.uuid4().hex
                     path = directory / f"{page_id}{ext}"
@@ -212,17 +288,45 @@ class BatchService:
         return batch_id
 
     def list_batches(self, *, school_id: str | None = None,
-                     owner_user_id: str | None = None) -> list[dict]:
+                     owner_user_id: str | None = None,
+                     subject: str | None = None,
+                     grade: str | None = None) -> list[dict]:
         if (school_id is None) != (owner_user_id is None):
             raise ValueError("批次归属不完整")
-        where = "WHERE b.school_id=? AND b.owner_user_id=?" if school_id is not None else ""
-        params = (school_id, owner_user_id) if school_id is not None else ()
-        return self._list_batches(where, params)
+        clauses: list[str] = []
+        params: list = []
+        if school_id is not None:
+            clauses.append("b.school_id=? AND b.owner_user_id=?")
+            params.extend((school_id, owner_user_id))
+        return self._list_batches_filtered(clauses, params, subject=subject, grade=grade)
 
-    def list_school_batches(self, school_id: str) -> list[dict]:
+    def list_school_batches(self, school_id: str, *,
+                            subject: str | None = None,
+                            grade: str | None = None) -> list[dict]:
         if not school_id:
             raise ValueError("学校归属不完整")
-        return self._list_batches("WHERE b.school_id=? AND b.owner_user_id IS NOT NULL", (school_id,))
+        return self._list_batches_filtered(
+            ["b.school_id=? AND b.owner_user_id IS NOT NULL"], [school_id],
+            subject=subject, grade=grade,
+        )
+
+    def _list_batches_filtered(self, clauses: list[str], params: list, *,
+                               subject: str | None = None,
+                               grade: str | None = None) -> list[dict]:
+        if subject:
+            sub = subject.strip().lower()
+            if sub not in SUBJECT_MAP:
+                raise ValueError("无效的学科筛选条件")
+            clauses.append("b.subject=?")
+            params.append(sub)
+        if grade:
+            grd = grade.strip().lower()
+            if grd not in GRADE_MAP:
+                raise ValueError("无效的年级筛选条件")
+            clauses.append("b.grade=?")
+            params.append(grd)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return self._list_batches(where, tuple(params))
 
     def _list_batches(self, where: str, params: tuple) -> list[dict]:
         with self._db() as db:
@@ -232,7 +336,7 @@ class BatchService:
                 SUM(p.status IN ('pending','submitting','polling','timeout')) AS pending
                 FROM batches b LEFT JOIN pages p ON p.batch_id=b.id
                 {where} GROUP BY b.id ORDER BY b.created_at DESC""", params).fetchall()
-        return [dict(row) for row in rows]
+        return [self._enrich_batch(dict(row)) for row in rows]
 
     def require_batch_owner(self, batch_id: str, school_id: str, user_id: str) -> None:
         with self._db() as db:
@@ -284,7 +388,7 @@ class BatchService:
                 WHERE batch_id=? ORDER BY position""", (batch_id,))]
         for page in pages:
             page["reviewed"] = bool(page["reviewed"])
-        return {**dict(row), "pages": pages, "total": len(pages),
+        return {**self._enrich_batch(dict(row)), "pages": pages, "total": len(pages),
                 "eta_seconds": self._eta_seconds(row["mode"], school_id=school_id, owner_user_id=owner_user_id),
                 "done": sum(p["status"] == "done" for p in pages),
                 "failed": sum(p["status"] in {"failed", "uncertain"} for p in pages),
@@ -497,7 +601,7 @@ class BatchService:
                 except (KeyError, IndexError, TypeError):
                     raise ValueError("题目位置不存在") from None
                 answer.setdefault("ai_is_correct", answer.get("is_correct"))
-                answer.update(is_correct=value, reviewed=True)
+                answer.update(is_correct=value, reviewed=True, needs_review=False)
             extent = max(float(page.get("width") or 1080), float(page.get("height") or 1440))
             placed = set()
             for change in marks:
@@ -558,17 +662,45 @@ class BatchService:
                        (str(time.time()),))
 
     @staticmethod
-    def _client_args(step_correction: bool):
+    def _client_args(step_correction: bool, profile: GradingProfile | None = None):
+        if profile is not None:
+            return SimpleNamespace(
+                secret_id=None,
+                secret_key=None,
+                region=marker.REGION_DEFAULT,
+                knowledge_points=profile.knowledge_points,
+                true_answer=profile.true_answer,
+                step_correction=profile.step_correction,
+                enable_deep_think=profile.enable_deep_think,
+                use_coord_assist=profile.use_coord_assist,
+                enable_image_crop=profile.enable_image_crop,
+                structure_and_content=profile.structure_and_content,
+            )
         return SimpleNamespace(secret_id=None, secret_key=None, region=marker.REGION_DEFAULT,
                                knowledge_points=True, true_answer=True,
-                               step_correction=step_correction, enable_image_crop=False)
+                               step_correction=step_correction, enable_deep_think=False,
+                               use_coord_assist=False, enable_image_crop=False,
+                               structure_and_content=True)
+
+    @staticmethod
+    def _batch_profile(batch: dict) -> GradingProfile | None:
+        if not batch.get("subject") or not batch.get("grade"):
+            return None
+        step_override = True if batch.get("mode") == "step" else False if batch.get("mode") == "standard" else None
+        return resolve_profile(
+            batch["subject"],
+            batch["grade"],
+            batch.get("task_type") or "general",
+            step_correction=step_override,
+        )
 
     def _run(self, batch_id: str, lock):
         try:
             batch = self.get_batch(batch_id)
             if not any(p["status"] in {"pending", "polling", "timeout"} for p in batch["pages"]):
                 return
-            args = self._client_args(batch["mode"] == "step")
+            profile = self._batch_profile(batch)
+            args = self._client_args(batch["mode"] == "step", profile)
             try:
                 client = marker.build_client(args)
             except Exception:
@@ -582,9 +714,10 @@ class BatchService:
                 for page in batch["pages"]:
                     if page["status"] not in {"pending", "polling", "timeout"}:
                         continue
-                    job_id = page["job_id"] or self._submit_page(client, page, args)
+                    job_id = page["job_id"] or self._submit_page(client, page, args, profile)
                     if job_id:
-                        pool.submit(self._poll_page, client, page, job_id)
+                        pool.submit(self._poll_page, client, page, job_id, profile,
+                                    batch.get("essay_full_score"))
         finally:
             # 保持注册项直到线程退出；不要在释放文件锁前开放新线程。
             with self._db() as db:
@@ -592,13 +725,15 @@ class BatchService:
             self._release_execution_lock(lock)
             self._kick_queue()
 
-    def _submit_page(self, client, page: dict, args) -> str | None:
+    def _submit_page(self, client, page: dict, args, profile: GradingProfile | None = None) -> str | None:
         """提交一页并返回任务编号；提交未确认时记录原因并返回 None。"""
         page_id, job_id = page["id"], None
+        is_essay = bool(profile and profile.engine == "essay_mark")
         try:
             self._wait_submit_slot()
             self._update(page_id, status="submitting", error=None)
-            job_id, question_count, _ = marker.submit_job(client, Path(page["image_path"]), args)
+            submit_fn = marker.submit_essay_job if is_essay else marker.submit_job
+            job_id, question_count, _ = submit_fn(client, Path(page["image_path"]), args)
             if not job_id:
                 self._record_submit_attempt()
                 self._update(page_id, status="uncertain", error="云端未返回任务编号，是否已计费未知。请确认后重新提交。")
@@ -615,18 +750,39 @@ class BatchService:
                          "提交未能确认，是否已计费未知。请确认后明确重新提交。")
             return None
 
-    def _poll_page(self, client, page: dict, job_id: str):
+    def _secondary_review(self, result: dict, profile: GradingProfile, page: dict,
+                          essay_full_score: int | None) -> dict:
+        """二次复核只是增强：出任何异常都保留云端结果，不能让已批完的页变成失败。"""
+        image_path = Path(page["image_path"]) if page["image_path"] else None
+        # 只在设置了满分时才传新参数，兼容只实现三参数协议的复核器
+        options = {"essay_full_score": essay_full_score} if essay_full_score is not None else {}
+        try:
+            return self.secondary_reviewer.review(result, profile, image_path, **options)
+        except Exception as error:
+            result["llm_summary"] = {"error": f"LLM 复核异常：{str(error)[:200]}"}
+            return result
+
+    def _poll_page(self, client, page: dict, job_id: str, profile: GradingProfile | None = None,
+                   essay_full_score: int | None = None):
         page_id = page["id"]
+        is_essay = bool(profile and profile.engine == "essay_mark")
         self._update(page_id, status="polling", error=None)
         try:
-            raw = marker.poll_job(client, job_id, quiet=True,
-                                  on_status=lambda s: self._update(page_id, cloud_status=s))
+            poll_fn = marker.poll_essay_job if is_essay else marker.poll_job
+            raw = poll_fn(client, job_id, quiet=True,
+                          on_status=lambda s: self._update(page_id, cloud_status=s))
             if raw.get("JobStatus") not in {"DONE", "FAIL"}:
                 self._update(page_id, status="timeout", error="云端仍在处理，可继续查询原任务。")
                 return
             image_data = Path(page["image_path"]).read_bytes() if page["image_path"] else b""
             image_files = [(page["name"], base64.b64encode(image_data).decode())]
-            result = marker.normalize_result(raw, image_files)
+            if is_essay:
+                result = marker.normalize_essay_result(
+                    raw, image_files, width=page["width"], height=page["height"],
+                    subject_label=profile.subject_label if profile else "语文",
+                )
+            else:
+                result = marker.normalize_result(raw, image_files)
             if raw.get("JobStatus") == "DONE" and not result["pages"]:
                 # 未切出题目时仍保留原图，供老师核对，不能显示一张空白卷面。
                 result["pages"] = [{"image_name": page["name"],
@@ -642,6 +798,9 @@ class BatchService:
             failed = raw.get("JobStatus") == "FAIL"
             if failed:
                 result["error"] = {"code": "cloud_failure", "message": "云端批改失败，可查询原任务或检查图片。"}
+            elif profile is not None:
+                apply_post_rules(result, profile)
+                result = self._secondary_review(result, profile, page, essay_full_score)
             self._update(page_id, status="failed" if failed else "done", finished_at=_now(),
                          result=json.dumps(_recount(result), ensure_ascii=False),
                          error="云端批改失败，可查询原任务或检查图片。" if failed else None)

@@ -2,7 +2,6 @@ import { ConfigDrawer } from '@/components/config-drawer'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { Search } from '@/components/search'
 import { ThemeSwitch } from '@/components/theme-switch'
-import { DemoDataNotice } from './demo-data-notice'
 import { Header } from './header'
 import { Main } from './main'
 
@@ -25,13 +24,12 @@ export function PageLayout({
   return (
     <>
       <Header>
-        <Search className='me-auto' placeholder='搜索作业、学生、资料' />
+        <Search className='me-auto' placeholder='快捷跳转（⌘K）' />
         <ThemeSwitch />
         <ConfigDrawer />
         <ProfileDropdown />
       </Header>
       <Main fluid={fluid}>
-        <DemoDataNotice />
         <div className='mb-6 flex flex-wrap items-end justify-between gap-4'>
           <div className='space-y-1'>
             <h1 className='text-2xl font-bold tracking-tight'>{title}</h1>

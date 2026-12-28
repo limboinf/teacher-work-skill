@@ -16,13 +16,15 @@ from pydantic import BaseModel, Field
 
 from .auth import AuthService, Identity, create_auth_router, get_current_identity
 from .batch_service import BatchService
+from .grading_profiles import list_grading_options
 from .homework_marker import load_dotenv
+from .llm_review import reviewer_from_env
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
 DATA_ROOT = Path(os.environ.get("TEACHER_WORK_DATA_DIR", ROOT / "reports" / "workbench"))
-service = BatchService(DATA_ROOT)
+service = BatchService(DATA_ROOT, secondary_reviewer=reviewer_from_env())
 app = FastAPI(title="批改台 API")
 app.state.auth = AuthService(service.db_path,
                              cookie_secure=os.environ.get("TEACHER_INSECURE_LOCAL_COOKIE") != "1",
@@ -83,12 +85,29 @@ def _describe_batches(batches: list[dict], identity: Identity) -> list[dict]:
              "can_edit": batch["owner_user_id"] == identity.user_id} for batch in batches]
 
 
+@app.get("/api/grading/options")
+def grading_options(identity: Identity = Depends(teacher_identity)):
+    return list_grading_options()
+
+
 @app.get("/api/batches")
-def list_batches(identity: Identity = Depends(teacher_identity)):
-    if identity.role == "school_admin":
-        batches = service.list_school_batches(identity.school_id)
-    else:
-        batches = service.list_batches(school_id=identity.school_id, owner_user_id=identity.user_id)
+def list_batches(
+    subject: str | None = None,
+    grade: str | None = None,
+    identity: Identity = Depends(teacher_identity),
+):
+    try:
+        if identity.role == "school_admin":
+            batches = service.list_school_batches(identity.school_id, subject=subject, grade=grade)
+        else:
+            batches = service.list_batches(
+                school_id=identity.school_id,
+                owner_user_id=identity.user_id,
+                subject=subject,
+                grade=grade,
+            )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
     return _describe_batches(batches, identity)
 
 
@@ -96,13 +115,26 @@ def list_batches(identity: Identity = Depends(teacher_identity)):
 async def create_batch(
     files: list[UploadFile] = File(...),
     title: str = Form(""),
-    step_correction: bool = Form(True),
+    subject: str = Form(""),
+    grade: str = Form(""),
+    task_type: str = Form("general"),
+    step_correction: bool | None = Form(None),
+    essay_full_score: int | None = Form(None),
     identity: Identity = Depends(teacher_identity),
 ):
     uploads = [(f.filename or "image", await f.read()) for f in files]
     try:
-        batch_id = service.create_batch(title, uploads, step_correction=step_correction,
-                                        school_id=identity.school_id, owner_user_id=identity.user_id)
+        batch_id = service.create_batch(
+            title,
+            uploads,
+            step_correction=step_correction,
+            subject=subject,
+            grade=grade,
+            task_type=task_type,
+            essay_full_score=essay_full_score,
+            school_id=identity.school_id,
+            owner_user_id=identity.user_id,
+        )
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
     service.enqueue(batch_id)
@@ -170,6 +202,10 @@ def page_result(page_id: str, identity: Identity = Depends(teacher_identity)):
         "status": page["status"],
         "revision": result.get("revision", 0),
         "stats": result.get("stats", {}),
+        "profile": result.get("profile"),
+        "review_summary": result.get("review_summary"),
+        "llm_summary": result.get("llm_summary"),
+        "essay_review": result.get("essay_review"),
         "pages": pages,
     }
 

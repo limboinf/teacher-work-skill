@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useSidebar } from '@/components/ui/sidebar'
@@ -20,6 +21,7 @@ import { ProfileDropdown } from '@/components/profile-dropdown'
 import { ThemeSwitch } from '@/components/theme-switch'
 import {
   type PageInfo,
+  batchProfileLabel,
   canEditBatch,
   gradingApi,
   gradingKey,
@@ -69,6 +71,15 @@ export function GradingBatch({
           </Link>
         </Button>
         <span className='truncate font-semibold'>{batch?.title}</span>
+        {batch && batchProfileLabel(batch) && (
+          <Badge
+            variant='secondary'
+            className='shrink-0'
+            title={batch.profile_summary ?? undefined}
+          >
+            {batchProfileLabel(batch)}
+          </Badge>
+        )}
         {batch && (
           <span className='text-sm text-muted-foreground'>
             {batch.done}/{batch.total} 已批改

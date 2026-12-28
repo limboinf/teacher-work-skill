@@ -26,7 +26,7 @@ export function AppSidebar() {
               {user?.school_name ?? '平台管理'}
             </p>
             <p className='text-xs text-muted-foreground'>
-              {user?.role === 'platform_admin' ? '平台管理' : '教师工作台'}
+              {user?.role === 'platform_admin' ? '平台管理' : '作业批改台'}
             </p>
           </div>
         </div>

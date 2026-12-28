@@ -27,6 +27,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .grading_profiles import apply_post_rules, resolve_profile
 from .rich_text import markdown_html, math_assets
 
 REGION_DEFAULT = "ap-guangzhou"
@@ -105,10 +106,14 @@ def submit_job(client, image_path: Path, args):
         "TrueAnswer": bool(args.true_answer),
         "StepCorrection": bool(args.step_correction),
     }
+    if getattr(args, "use_coord_assist", False):
+        config["UseCoordAssist"] = True
 
     req = models.SubmitQuestionMarkAgentJobRequest()
     req.ImageBase64 = b64
     req.QuestionConfigMap = json.dumps(config)
+    if getattr(args, "enable_deep_think", False):
+        req.EnableDeepThink = True
     if args.enable_image_crop:
         req.EnableImageCrop = True
 
@@ -117,18 +122,34 @@ def submit_job(client, image_path: Path, args):
     return raw.get("JobId", ""), int(raw.get("QuestionCount") or 0), raw
 
 
-def poll_job(client, job_id: str, quiet: bool = False, on_status=None):
-    """轮询直到 DONE/FAIL 或超时，返回 describe 响应 dict；状态变化时回调 on_status(status)。"""
+def submit_essay_job(client, image_path: Path, args):
+    """提交中英文作文批改任务，返回 (tencent_job_id, question_count, submit_raw_dict)。"""
     from tencentcloud.ocr.v20181119 import models
 
-    req = models.DescribeQuestionMarkAgentJobRequest()
-    req.JobId = job_id
+    data = image_path.read_bytes()
+    b64 = base64.b64encode(data).decode()
+    if len(b64) > MAX_BASE64_BYTES:
+        raise ValueError(
+            f"{image_path.name} 经 Base64 编码后超过 10MB 限制，请先压缩图片后重试"
+        )
 
+    req = models.SubmitMarkEssayAgentJobRequest()
+    req.ImageBase64List = [b64]
+    if getattr(args, "structure_and_content", True):
+        req.QuestionConfigMap = json.dumps({"StructureAndContent": 1})
+
+    resp = client.SubmitMarkEssayAgentJob(req)
+    raw = sdk_to_dict(resp)
+    job_ids = raw.get("JobIds") or []
+    job_id = job_ids[0] if job_ids else raw.get("JobId", "")
+    return job_id, (1 if job_id else 0), raw
+
+
+def _poll_until_done(fetch_raw, job_id: str, quiet: bool = False, on_status=None):
     start = time.time()
     last_status = ""
     while True:
-        resp = client.DescribeQuestionMarkAgentJob(req)
-        raw = sdk_to_dict(resp)
+        raw = fetch_raw()
         status = raw.get("JobStatus", "")
         if status != last_status:
             if on_status:
@@ -137,13 +158,39 @@ def poll_job(client, job_id: str, quiet: bool = False, on_status=None):
                 print(f"  状态 {status}（{time.time() - start:.1f}s）")
             last_status = status
 
-        if status == "FAIL":
-            return raw
-        if status == "DONE":
+        if status in {"FAIL", "DONE"}:
             return raw
         if time.time() - start > POLL_TIMEOUT:
             raise TimeoutError(f"任务 {job_id} 超过 {POLL_TIMEOUT:.0f}s 未完成")
         time.sleep(POLL_INTERVAL)
+
+
+def poll_job(client, job_id: str, quiet: bool = False, on_status=None):
+    """轮询直到 DONE/FAIL 或超时，返回 describe 响应 dict；状态变化时回调 on_status(status)。"""
+    from tencentcloud.ocr.v20181119 import models
+
+    req = models.DescribeQuestionMarkAgentJobRequest()
+    req.JobId = job_id
+    return _poll_until_done(
+        lambda: sdk_to_dict(client.DescribeQuestionMarkAgentJob(req)),
+        job_id,
+        quiet=quiet,
+        on_status=on_status,
+    )
+
+
+def poll_essay_job(client, job_id: str, quiet: bool = False, on_status=None):
+    """轮询作文批改任务直到 DONE/FAIL 或超时，返回 describe 响应 dict。"""
+    from tencentcloud.ocr.v20181119 import models
+
+    req = models.DescribeMarkEssayAgentJobRequest()
+    req.JobId = job_id
+    return _poll_until_done(
+        lambda: sdk_to_dict(client.DescribeMarkEssayAgentJob(req)),
+        job_id,
+        quiet=quiet,
+        on_status=on_status,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -305,6 +352,101 @@ def image_data_url(b64: str) -> str:
         head = b""
     mime = "image/png" if head.startswith(b"\x89PNG") else "image/jpeg"
     return f"data:{mime};base64,{b64}"
+
+
+def _essay_position_points(positions):
+    """MarkEssaySuggestions.Positions -> 首个有效四角点框（跨行取首行位置，避免框过大偏移）。"""
+    if not isinstance(positions, list):
+        return None
+    for item in positions:
+        if isinstance(item, dict):
+            pts = flat8_to_points(item.get("Position") or item.get("Points") or [])
+        else:
+            pts = flat8_to_points(item)
+        if pts:
+            return pts
+    return None
+
+
+def normalize_essay_result(describe_raw: dict, image_files: list, *,
+                           width: int = 0, height: int = 0,
+                           subject_label: str = "语文") -> dict:
+    """将 DescribeMarkEssayAgentJob 响应归一化为与试题批改兼容的标注结构。"""
+    result = {
+        "status": describe_raw.get("JobStatus", ""),
+        "error": None,
+        "pages": [],
+        "stats": {"questions": 0, "answers": 0, "correct": 0, "wrong": 0, "unknown": 0},
+    }
+    if result["status"] == "FAIL":
+        result["error"] = {
+            "code": describe_raw.get("ErrorCode", ""),
+            "message": describe_raw.get("ErrorMessage", ""),
+        }
+        return result
+
+    image_name, image_b64 = image_files[0] if image_files else ("", "")
+    suggestions = describe_raw.get("SentenceSuggests") or []
+    questions = []
+    stats = result["stats"]
+
+    for idx, item in enumerate(suggestions, start=1):
+        if not isinstance(item, dict):
+            continue
+        m_type = str(item.get("Type") or "").strip()
+        sub_type = str(item.get("SubType") or "").strip()
+        origin = str(item.get("Origin") or "").strip()
+        replace = str(item.get("Replace") or "").strip()
+        message = str(item.get("Message") or "").strip()
+        box = _essay_position_points(item.get("Positions"))
+
+        label_parts = [p for p in (m_type, sub_type) if p]
+        q_type = " · ".join(dict.fromkeys(label_parts)) or "作文点评"
+
+        if "优美" in sub_type or "亮点" in sub_type or "好句" in sub_type:
+            is_correct = True
+        elif replace or m_type in {"词汇", "语句"}:
+            is_correct = False
+        else:
+            is_correct = None
+
+        answer = {
+            "handwriting": origin or "（整篇点评）",
+            "is_correct": is_correct,
+            "right_answer": replace,
+            "analysis": message,
+            "box": box or [],
+        }
+        questions.append({
+            "index": str(idx),
+            "subject": subject_label,
+            "type": q_type,
+            "title": origin or q_type,
+            "options": [],
+            "right_answer": replace,
+            "knowledge_points": [sub_type] if sub_type else ([m_type] if m_type else []),
+            "analysis": message,
+            "box": box,
+            "answers": [answer],
+        })
+        stats["answers"] += 1
+        if is_correct is True:
+            stats["correct"] += 1
+        elif is_correct is False:
+            stats["wrong"] += 1
+        else:
+            stats["unknown"] += 1
+
+    stats["questions"] = len(questions)
+    result["pages"].append({
+        "image_name": image_name,
+        "image_data_url": image_data_url(image_b64) if image_b64 else "",
+        "width": width,
+        "height": height,
+        "angle": describe_raw.get("Angle", 0),
+        "questions": questions,
+    })
+    return result
 
 
 def normalize_result(describe_raw: dict, image_files: list) -> dict:
@@ -1006,18 +1148,60 @@ def process_image(client, image_path: Path, args, out_root: Path):
     print(f"\n[批改] {image_path.name}")
     b64 = base64.b64encode(image_path.read_bytes()).decode()
 
-    job_id, question_count, submit_raw = submit_job(client, image_path, args)
+    profile = None
+    if getattr(args, "subject", "") or getattr(args, "grade", "") or getattr(args, "task_type", "general") != "general":
+        step_override = True if getattr(args, "step_correction", False) else None
+        profile = resolve_profile(args.subject, args.grade, args.task_type, step_correction=step_override)
+        args = argparse.Namespace(
+            **{
+                **vars(args),
+                "step_correction": profile.step_correction,
+                "enable_deep_think": profile.enable_deep_think,
+                "use_coord_assist": profile.use_coord_assist,
+                "knowledge_points": profile.knowledge_points if args.knowledge_points else False,
+                "true_answer": profile.true_answer if args.true_answer else False,
+                "structure_and_content": profile.structure_and_content,
+            }
+        )
+        print(f"  策略：{profile.summary}")
+
+    is_essay = bool(profile and profile.engine == "essay_mark")
+    if is_essay:
+        job_id, question_count, submit_raw = submit_essay_job(client, image_path, args)
+    else:
+        job_id, question_count, submit_raw = submit_job(client, image_path, args)
     print(f"  提交成功 JobId={job_id}（切题数：{question_count}，计费以此为准）")
 
-    describe_raw = poll_job(client, job_id)
+    describe_raw = poll_essay_job(client, job_id) if is_essay else poll_job(client, job_id)
     if describe_raw.get("JobStatus") == "FAIL":
         code = describe_raw.get("ErrorCode", "")
         msg = describe_raw.get("ErrorMessage", "")
         print(f"  任务失败：{code} {msg}", file=sys.stderr)
-        result = normalize_result(describe_raw, [])
+        result = normalize_essay_result(describe_raw, []) if is_essay else normalize_result(describe_raw, [])
     else:
         image_files = [(image_path.name, b64)]
-        result = normalize_result(describe_raw, image_files)
+        if is_essay:
+            from PIL import Image
+            with Image.open(image_path) as img:
+                w, h = img.size
+            result = normalize_essay_result(
+                describe_raw, image_files, width=w, height=h,
+                subject_label=profile.subject_label if profile else "语文",
+            )
+        else:
+            result = normalize_result(describe_raw, image_files)
+        if profile is not None:
+            apply_post_rules(result, profile)
+            # 重新汇总统计，确保本地规则转待复核后的计数一致
+            stats = {"questions": 0, "answers": 0, "correct": 0, "wrong": 0, "unknown": 0}
+            for page in result.get("pages", []):
+                stats["questions"] += len(page.get("questions", []))
+                for q in page.get("questions", []):
+                    for a in q.get("answers", []):
+                        stats["answers"] += 1
+                        k = "correct" if a["is_correct"] is True else "wrong" if a["is_correct"] is False else "unknown"
+                        stats[k] += 1
+            result["stats"] = stats
 
     # 输出目录 reports/<stem>_<时间>/
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -1061,6 +1245,13 @@ def main(argv=None):
                         action="store_false", help="不输出知识点（默认输出）")
     parser.add_argument("--no-true-answer", dest="true_answer",
                         action="store_false", help="不输出正确答案（默认输出）")
+    parser.add_argument("--subject", default="", choices=["", "math", "chinese", "english"],
+                        help="学科（math/chinese/english），配合 --grade 启用分学科分年级策略")
+    parser.add_argument("--grade", default="",
+                        choices=["", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9"],
+                        help="年级（g1~g9，覆盖小学与初中）")
+    parser.add_argument("--task-type", default="general", choices=["general", "essay"],
+                        help="作业类型（general 常规练习/试卷；essay 作文，仅语英支持）")
     parser.add_argument("--step-correction", action="store_true",
                         help="启用步骤级批改（较慢）")
     parser.add_argument("--enable-image-crop", action="store_true",

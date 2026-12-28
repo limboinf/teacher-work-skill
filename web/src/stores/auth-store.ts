@@ -43,7 +43,11 @@ export const homeFor = (user: AuthUser) =>
 export function clearPrivateDrafts() {
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith('grading-draft:')) localStorage.removeItem(key)
+      if (
+        key.startsWith('grading-draft:') ||
+        key.startsWith('grading-profile-pref:')
+      )
+        localStorage.removeItem(key)
     }
   } catch {
     /* 禁用存储时没有可读取的本地草稿。 */

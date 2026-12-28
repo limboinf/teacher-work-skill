@@ -47,8 +47,8 @@ def _digest(value: str) -> str:
 
 
 def _password(value: str) -> str:
-    if len(value) < 12 or len(value) > 128:
-        raise HTTPException(422, "密码长度须为 12–128 个字符")
+    if len(value) < 8 or len(value) > 128:
+        raise HTTPException(422, "密码长度须为 8–128 个字符")
     return value
 
 
@@ -416,7 +416,7 @@ class LoginBody(BaseModel):
 
 class PasswordBody(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=12, max_length=128)
+    new_password: str = Field(max_length=1024)
 
 
 class ProfileBody(BaseModel):

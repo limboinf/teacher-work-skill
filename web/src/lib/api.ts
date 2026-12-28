@@ -9,6 +9,21 @@ export class ApiError extends Error {
   }
 }
 
+function extractErrorMessage(body: unknown, status: number): string {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (Array.isArray(detail)) {
+    const first = detail.find(
+      (item): item is { msg: string } =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as { msg?: unknown }).msg === 'string'
+    )
+    if (first) return first.msg.replace(/^Value error,\s*/i, '')
+  }
+  return `请求失败（${status}）`
+}
+
 export async function request<T>(
   url: string,
   init: RequestInit = {}
@@ -32,9 +47,7 @@ export async function request<T>(
       window.dispatchEvent(new Event('auth-expired'))
     }
     throw new ApiError(
-      typeof body?.detail === 'string'
-        ? body.detail
-        : `请求失败（${response.status}）`,
+      extractErrorMessage(body, response.status),
       response.status
     )
   }

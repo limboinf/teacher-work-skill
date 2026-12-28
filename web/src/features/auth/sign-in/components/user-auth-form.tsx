@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Loader2, LogIn } from 'lucide-react'
+import { AlertCircle, Loader2, LogIn } from 'lucide-react'
 import {
   announceAuthChange,
   clearPrivateDrafts,
@@ -27,7 +27,7 @@ export function UserAuthForm({
   return (
     <form
       {...props}
-      className={cn('grid gap-4', className)}
+      className={cn('grid gap-5', className)}
       onSubmit={async (event) => {
         event.preventDefault()
         const data = new FormData(event.currentTarget)
@@ -56,36 +56,40 @@ export function UserAuthForm({
           id='username'
           name='username'
           type='text'
-          placeholder='name@example.com'
+          placeholder='name@school.edu.cn'
           autoComplete='username'
+          className='h-10'
           required
           disabled={busy}
         />
-        <p className='text-xs text-muted-foreground'>
-          存量账号仍可使用原登录账号。
-        </p>
       </div>
       <div className='grid gap-2'>
         <Label htmlFor='password'>密码</Label>
         <PasswordInput
           id='password'
           name='password'
+          placeholder='请输入登录密码'
           autoComplete='current-password'
+          className='h-10'
           required
           disabled={busy}
         />
       </div>
       {error && (
-        <p role='alert' className='text-sm text-destructive'>
-          {error}
-        </p>
+        <div
+          role='alert'
+          className='flex items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/8 px-3.5 py-2.5 text-sm text-destructive'
+        >
+          <AlertCircle className='mt-0.5 size-4 shrink-0' />
+          <p className='text-pretty'>{error}</p>
+        </div>
       )}
-      <Button disabled={busy}>
+      <Button size='lg' className='mt-1 w-full' disabled={busy}>
         {busy ? <Loader2 className='animate-spin' /> : <LogIn />}
         {busy ? '正在登录…' : '登录'}
       </Button>
-      <p className='text-sm text-muted-foreground'>
-        账号由管理员开通；忘记密码请联系管理员重置。
+      <p className='border-t border-border/70 pt-4 text-xs leading-relaxed text-pretty text-muted-foreground'>
+        账号由管理员统一开通；忘记密码请联系学校或平台管理员重置。
       </p>
     </form>
   )

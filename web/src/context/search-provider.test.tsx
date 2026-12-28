@@ -88,7 +88,7 @@ describe('SearchProvider and CommandMenu', () => {
     await expect.element(getByText('Light')).toBeInTheDocument()
     await expect.element(getByText('Dark')).toBeInTheDocument()
     await expect.element(getByText('System')).toBeInTheDocument()
-    await expect.element(getByText('工作台')).toBeInTheDocument()
+    await expect.element(getByText('作业批改')).toBeInTheDocument()
   })
 
   it('does not show the dialog content when search is closed', async () => {
@@ -124,9 +124,9 @@ describe('SearchProvider and CommandMenu', () => {
 
     await openCommandPalette(screen)
 
-    await userEvent.click(screen.getByText('作业管理'))
+    await userEvent.click(screen.getByText('作业批改'))
 
-    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/assignments' })
+    expect(mocks.navigate).toHaveBeenCalledWith({ to: '/grading' })
     await expect
       .element(screen.getByPlaceholder(COMMAND_MENU_PLACEHOLDER))
       .not.toBeInTheDocument()

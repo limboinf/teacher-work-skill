@@ -44,6 +44,8 @@ type PaperStageProps = {
   readOnly?: boolean
   ref?: Ref<PaperStageHandle>
   imageUrl: string
+  // 作文建议分，以红笔写在卷面右上角（随 AI 图层显隐，导出图片时一并输出）
+  scoreText?: string
   width: number
   height: number
   questions: Question[]
@@ -469,6 +471,20 @@ export function PaperStage(props: PaperStageProps) {
         </Layer>
 
         <Layer listening={aiInteractive && !panning} visible={props.showAi}>
+          {props.scoreText && (
+            <Text
+              text={props.scoreText}
+              x={width * 0.62}
+              y={height * 0.015}
+              width={width * 0.35}
+              align='right'
+              fontSize={Math.round(width * 0.045)}
+              fontFamily='"Kaiti SC", "STKaiti", "KaiTi", cursive'
+              fontStyle='bold'
+              fill={AI_RED}
+              listening={false}
+            />
+          )}
           {questions.flatMap((q, qi) =>
             q.answers.map((answer, ai) => {
               if (answer.box.length < 4) return null

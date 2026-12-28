@@ -22,10 +22,10 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
-import { useAssistant } from '@/features/assistant/store'
 import {
   ApiError,
   DEFAULT_MARK,
+  type EssayReview,
   type MarkPlacement,
   type PageResult,
   gradingApi,
@@ -36,6 +36,14 @@ import { QuestionPanel } from './question-panel'
 import { Toolbar } from './toolbar'
 import { type ToolSettings, toolShortcuts } from './tools'
 import { type Snapshot, useEditorState, verdictKey } from './use-editor-state'
+
+// 导出图片时写在卷面右上角的作文建议分
+const essayScoreText = (review?: EssayReview | null) => {
+  if (!review || review.status !== 'done') return undefined
+  if (review.full_score != null && review.total != null)
+    return `${review.total}/${review.full_score}`
+  return review.level ?? undefined
+}
 
 export function PaperEditor({
   pageId,
@@ -184,18 +192,6 @@ function EditorSession({
     [questions, snapshot.verdicts]
   )
   const verdictOf = (qi: number, ai: number) => verdicts[qi]?.[ai] ?? null
-
-  // 把这份作业登记给全局 AI 助手，离开页面即撤销
-  const setAssistantPaper = useAssistant((s) => s.setPaper)
-  useEffect(() => {
-    setAssistantPaper({
-      pageId: result.page_id,
-      name: result.name,
-      questions,
-      verdicts,
-    })
-  }, [setAssistantPaper, result.page_id, result.name, questions, verdicts])
-  useEffect(() => () => setAssistantPaper(null), [setAssistantPaper])
 
   const verdictChanges = Object.entries(snapshot.verdicts)
     .map(([key, value]) => {
@@ -349,6 +345,10 @@ function EditorSession({
 
   const panelProps = {
     readOnly,
+    profile: result.profile,
+    reviewSummary: result.review_summary,
+    llmSummary: result.llm_summary,
+    essayReview: result.essay_review,
     questions,
     verdictOf,
     markOf,
@@ -359,13 +359,16 @@ function EditorSession({
 
   const counts = questions.reduce(
     (acc, q, qi) => {
-      q.answers.forEach((_, ai) => {
+      q.answers.forEach((a, ai) => {
         const v = verdictOf(qi, ai)
         acc[v === true ? 'correct' : v === false ? 'wrong' : 'unknown'] += 1
+        if (a.needs_review && !(verdictKey(qi, ai) in snapshot.verdicts)) {
+          acc.flagged += 1
+        }
       })
       return acc
     },
-    { correct: 0, wrong: 0, unknown: 0 }
+    { correct: 0, wrong: 0, unknown: 0, flagged: 0 }
   )
 
   return (
@@ -384,6 +387,11 @@ function EditorSession({
           <span className='rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-700 dark:text-amber-400'>
             待定 {counts.unknown}
           </span>
+          {counts.flagged > 0 && (
+            <span className='rounded bg-orange-500/15 px-1.5 py-0.5 text-orange-700 dark:text-orange-300'>
+              需复核 {counts.flagged}
+            </span>
+          )}
         </div>
         <div className='ms-auto flex flex-wrap items-center gap-3'>
           <Button
@@ -453,6 +461,7 @@ function EditorSession({
           <PaperStage
             readOnly={readOnly}
             ref={stageRef}
+            scoreText={essayScoreText(result.essay_review)}
             imageUrl={gradingApi.imageUrl(result.page_id)}
             width={page.width}
             height={page.height}

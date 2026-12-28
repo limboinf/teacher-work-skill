@@ -1,13 +1,12 @@
-# teacher-work-skill · 作业批改调研 Demo
+# teacher-work-skill · 作业批改 MVP
 
-基于腾讯云 OCR「试题批改 Agent」（`SubmitQuestionMarkAgentJob` / `DescribeQuestionMarkAgentJob`）
-的纯 Python 脚本：传入作业照片 -> 云端切题+批改+手写坐标回显 -> 生成**单文件 HTML 批改报告**（原图叠加 ✓/✗ 标记 + 题目详情）。
+面向**小学（1–6 年级）与初中（7–9 年级）语文、数学、英语**的作业批改台。基于腾讯云 OCR「试题批改 Agent」（`SubmitQuestionMarkAgentJob`）与「作文批改 Agent」（`SubmitMarkEssayAgentJob`），按学科、年级和作业类型自动调度批改策略与本地规则复核，并在原图上提供画笔复核与单文件 HTML 报告导出。
 
-当前提供 Web 批改台、批改 API 和独立命令行工具。
+当前提供精简后的 Web 批改台（仅保留登录、作业批改、账号管理与基础设置）、批改 API 和独立命令行工具。
 
 ## Web 批改台（web/ + app/）
 
-新的老师端 Web 界面：上传作业照片 → 腾讯云批改 → 在卷面上用画笔复核。
+老师端 Web 界面：选择学科与年级（小学 1–6 / 初中 7–9，语文/数学/英语）→ 上传作业照片 → 按学科/年级策略路由云端引擎并执行本地复核规则 → 在卷面上直接用画笔改判留痕。
 
 ```bash
 # 后端：批次和结果保存在 reports/workbench/
@@ -83,6 +82,9 @@ open reports/一年级_20261024-225103/report.html
 ## 常用参数
 
 ```
+--subject SUBJECT        学科（math / chinese / english），配合 --grade 启用分学科分年级策略
+--grade GRADE            年级（g1~g9，覆盖小学与初中）
+--task-type TYPE         作业类型（general 常规练习/试卷；essay 作文，仅语英支持）
 --step-correction        步骤级批改（更细但更慢）
 --no-knowledge-points    不输出知识点
 --no-true-answer         不输出正确答案

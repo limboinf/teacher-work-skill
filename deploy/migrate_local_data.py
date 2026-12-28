@@ -63,6 +63,7 @@ class Summary:
 
 BATCH_BASE = ("id", "title", "created_at", "mode")
 BATCH_OWNER = ("school_id", "owner_user_id")
+BATCH_PROFILE = ("subject", "grade", "task_type", "engine")
 PAGE_BASE = ("id", "batch_id", "position", "name", "image_path", "width", "height",
              "status", "job_id", "error", "result", "reviewed")
 PROGRESS = ("question_count", "cloud_status", "submitted_at", "finished_at")
@@ -130,7 +131,7 @@ def _check_schema(db, *, target=False):
     if has_batches != has_pages or (target and not has_batches):
         raise MigrationError("工作台 schema 不完整")
     if has_batches:
-        columns = _check_columns(db, "batches", BATCH_BASE, BATCH_OWNER)
+        columns = _check_columns(db, "batches", BATCH_BASE, BATCH_OWNER + BATCH_PROFILE)
         if len(columns & set(BATCH_OWNER)) not in (0, 2):
             raise MigrationError("批次归属 schema 不完整")
         _check_columns(db, "pages", PAGE_BASE, PROGRESS)
@@ -179,7 +180,7 @@ def _validate_source_relations(db, *, has_batches, has_auth):
 
 def _initialize_target(db):
     columns = _columns(db, "batches")
-    for name in BATCH_OWNER:
+    for name in BATCH_OWNER + BATCH_PROFILE:
         if name not in columns:
             db.execute(f"ALTER TABLE batches ADD COLUMN {name} TEXT")
     columns = _columns(db, "pages")
@@ -188,6 +189,7 @@ def _initialize_target(db):
             kind = "INTEGER" if name == "question_count" else "TEXT"
             db.execute(f"ALTER TABLE pages ADD COLUMN {name} {kind}")
     db.execute("CREATE INDEX IF NOT EXISTS batches_owner_idx ON batches(school_id,owner_user_id)")
+    db.execute("CREATE INDEX IF NOT EXISTS batches_subject_grade_idx ON batches(subject,grade)")
     for statement in AUTH_DDL:
         db.execute(statement)
     db.execute("INSERT OR IGNORE INTO auth_schema_versions VALUES(1,?)", (datetime.now(timezone.utc).timestamp(),))
@@ -275,7 +277,7 @@ def _merge(db, sources, target_root, summary):
             continue
         for row in source_db.execute("SELECT * FROM batches"):
             batch = dict(row)
-            for name in BATCH_OWNER:
+            for name in BATCH_OWNER + BATCH_PROFILE:
                 batch.setdefault(name, None)
             _insert(db, "batches", batch)
             summary.counts["batches"] += 1

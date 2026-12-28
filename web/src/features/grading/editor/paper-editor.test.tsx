@@ -119,4 +119,99 @@ describe('read-only school grading detail', () => {
       )
     )
   })
+
+  it('displays subject/grade profile, mismatch alert, rule flags, and attention filter', async () => {
+    vi.spyOn(gradingApi, 'getResult').mockResolvedValue({
+      ...result,
+      profile: {
+        subject: 'math',
+        subject_label: '数学',
+        grade: 'g1',
+        grade_label: '一年级',
+        stage: 'primary_low',
+        stage_label: '小学低年级',
+        task_type: 'general',
+        task_type_label: '常规作业 / 试卷',
+        engine: 'question_mark',
+        step_correction: false,
+        default_step_correction: false,
+        enable_deep_think: false,
+        use_coord_assist: true,
+        enable_image_crop: false,
+        knowledge_points: true,
+        true_answer: true,
+        structure_and_content: false,
+        summary: '一年级数学：快速算式模式',
+        rules: [],
+      },
+      review_summary: {
+        flagged_answers: 1,
+        escalated_to_review: 1,
+        subject_mismatches: 1,
+      },
+      pages: [
+        {
+          image_name: 'test.png',
+          width: 300,
+          height: 400,
+          questions: [
+            {
+              index: '1',
+              type: '填空',
+              title: '1 + 1',
+              knowledge_points: [],
+              answers: [
+                {
+                  handwriting: '2',
+                  is_correct: true,
+                  right_answer: '2',
+                  analysis: '',
+                  box: [],
+                },
+              ],
+            },
+            {
+              index: '2',
+              type: '填空',
+              title: '看拼音写词语',
+              knowledge_points: [],
+              answers: [
+                {
+                  handwriting: '春天',
+                  is_correct: null,
+                  ai_is_correct: true,
+                  right_answer: '春天',
+                  analysis: '',
+                  box: [],
+                  needs_review: true,
+                  review_flags: ['学科不匹配：已选数学，识别为语文，请核对'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperEditor pageId='page1' />
+      </QueryClientProvider>
+    )
+    await expect
+      .element(screen.getByText(/检测到 1 道题与所选学科不匹配/))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByText('AI 原判对 · 规则转待复核'))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByText('学科不匹配：已选数学，识别为语文，请核对'))
+      .toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: '错题与待复核（1）' })
+    )
+    await expect.element(screen.getByText('看拼音写词语')).toBeInTheDocument()
+    await expect.element(screen.getByText('1 + 1')).not.toBeInTheDocument()
+  })
 })

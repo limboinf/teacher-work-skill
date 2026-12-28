@@ -283,6 +283,19 @@ class AuthTests(unittest.TestCase):
             self.auth.bootstrap_admin("ADMIN@EXAMPLE.COM", "管理员")
         self.assertEqual(raised.exception.status_code, 409)
 
+    def test_change_password_enforces_eight_character_minimum(self):
+        user = self.user()
+        client = TestClient(self.app)
+        self.login(client, user["username"], user["initial_password"])
+        too_short = client.post(
+            "/api/auth/change-password",
+            json={"current_password": user["initial_password"], "new_password": "short77"},
+        )
+        self.assertEqual(too_short.status_code, 422)
+        self.assertEqual(too_short.json()["detail"], "密码长度须为 8–128 个字符")
+        self.change(client, user["initial_password"], "valid888")
+        self.login(TestClient(self.app), user["username"], "valid888")
+
 
 if __name__ == "__main__":
     unittest.main()
