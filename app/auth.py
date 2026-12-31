@@ -8,7 +8,9 @@ import json
 import re
 import secrets
 import sqlite3
+import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -23,6 +25,23 @@ from pydantic import BaseModel, Field
 PASSWORD_HASHER = PasswordHasher()
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 PASSWORD_ROUTES = {"/api/auth/me", "/api/auth/change-password", "/api/auth/password", "/api/auth/logout"}
+# 个人 API Token：最小权限 scope 与可访问的路径前缀
+TOKEN_SCOPES = ("grading:read", "grading:write", "report:read")
+TOKEN_PATH_PREFIXES = ("/api/batches", "/api/pages", "/api/grading/options")
+TOKEN_RATE_LIMIT = 600          # 每个 Token 5 分钟内的请求数
+TOKEN_RATE_WINDOW = 300
+TOKEN_MAX_TTL = 365 * 86400
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+_API_CALL_RETENTION = 180 * 86400
+
+
+def required_scope(method: str, path: str) -> str:
+    """按接口判断 Token 需要的 scope：报告/导出读 report:read，其余写操作 grading:write。"""
+    if method in SAFE_METHODS:
+        if "/report" in path or "/export/" in path:
+            return "report:read"
+        return "grading:read"
+    return "grading:write"
 
 
 @dataclass(frozen=True)
@@ -34,11 +53,20 @@ class Identity:
     school_id: str | None
     school_name: str | None
     must_change_password: bool
+    # 通过个人 API Token 认证时填充；浏览器会话为空
+    token_id: str | None = None
+    token_scopes: tuple[str, ...] = ()
+
+    @property
+    def via_token(self) -> bool:
+        return self.token_id is not None
 
     def public(self) -> dict:
         result = asdict(self)
         result["id"] = result.pop("user_id")
         result["display_name"] = result.pop("name")
+        result.pop("token_id", None)
+        result.pop("token_scopes", None)
         return result
 
 
@@ -81,6 +109,8 @@ class AuthService:
         self.session_ttl = session_ttl
         self.public_origin = public_origin.rstrip("/") if public_origin else None
         self._dummy_hash = PASSWORD_HASHER.hash(secrets.token_urlsafe(24))
+        self._token_hits: dict[str, deque] = {}
+        self._token_lock = threading.Lock()
         self._initialize()
 
     @contextmanager
@@ -132,11 +162,22 @@ class AuthService:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, created_at REAL NOT NULL,
                 username_hash TEXT NOT NULL, ip_hash TEXT NOT NULL)""",
             "CREATE INDEX IF NOT EXISTS auth_attempt_time ON auth_login_attempts(created_at)",
+            """CREATE TABLE IF NOT EXISTS auth_api_tokens(
+                id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES auth_users(id),
+                name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL,
+                scopes TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL,
+                revoked_at REAL, last_used_at REAL)""",
+            "CREATE INDEX IF NOT EXISTS auth_api_tokens_user ON auth_api_tokens(user_id)",
+            "CREATE INDEX IF NOT EXISTS auth_audit_time ON auth_audit_logs(created_at, action)",
         ]
         with self._db(write=True) as db:
             for statement in statements:
                 db.execute(statement)
             db.execute("INSERT OR IGNORE INTO auth_schema_versions VALUES(1,?)", (time.time(),))
+            db.execute("INSERT OR IGNORE INTO auth_schema_versions VALUES(2,?)", (time.time(),))
+            # API 调用审计只保留近期明细；登录与账号操作记录长期保留
+            db.execute("DELETE FROM auth_audit_logs WHERE action='api_call' AND created_at<?",
+                       (time.time() - _API_CALL_RETENTION,))
 
     @staticmethod
     def _audit(db, actor: str | None, action: str, target: str | None = None, **details):
@@ -200,6 +241,16 @@ class AuthService:
         return hmac.new(token.encode(), b"teacher-work-csrf-v1", hashlib.sha256).hexdigest()
 
     def require_identity(self, request: Request, *, allow_password_change: bool = False) -> Identity:
+        header = request.headers.get("authorization", "")
+        if header[:7].lower() == "bearer ":
+            # 外部 Agent / 脚本走个人 API Token：不依赖 Cookie，也就不涉及 CSRF
+            if allow_password_change or request.url.path.startswith(("/api/auth/", "/api/admin/")):
+                raise HTTPException(403, "API Token 不能访问账号接口")
+            identity = self.require_token(request, header[7:].strip())
+            if request.headers.get("sec-fetch-site") == "cross-site":
+                raise HTTPException(403, "不允许跨站请求")
+            request.state.identity = identity
+            return identity
         token = request.cookies.get(self.cookie_name, "")
         if not token or len(token) > 256:
             raise HTTPException(401, "请先登录")
@@ -218,6 +269,130 @@ class AuthService:
             raise HTTPException(403, "首次登录或重置后须先修改密码")
         request.state.identity = identity
         return identity
+
+    # ---- 个人 API Token ----
+
+    @staticmethod
+    def _token_scopes(value) -> tuple[str, ...]:
+        scopes = json.loads(value) if value else []
+        return tuple(s for s in scopes if s in TOKEN_SCOPES)
+
+    def create_token(self, actor: Identity, name: str, scopes: list[str], ttl_seconds: int | None) -> dict:
+        name = name.strip()
+        if not name or len(name) > 60:
+            raise HTTPException(422, "Token 名称须为 1–60 字符")
+        scopes = sorted(set(scopes))
+        if not scopes or any(s not in TOKEN_SCOPES for s in scopes):
+            raise HTTPException(422, "至少选择一个有效的权限范围")
+        if ttl_seconds is not None and not 60 <= ttl_seconds <= TOKEN_MAX_TTL:
+            raise HTTPException(422, f"有效期须在 1 分钟到 {TOKEN_MAX_TTL // 86400} 天之间")
+        secret = secrets.token_urlsafe(32)
+        token = f"twt_{secrets.token_hex(4)}_{secret}"
+        now = time.time()
+        with self._db(write=True) as db:
+            if not self._identity(db, actor.user_id):
+                raise HTTPException(401, "登录已失效")
+            count = db.execute("SELECT COUNT(*) FROM auth_api_tokens WHERE user_id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)",
+                               (actor.user_id, now)).fetchone()[0]
+            if count >= 20:
+                raise HTTPException(409, "每个账号最多保留 20 个有效 Token，请先吊销不用的")
+            token_id = secrets.token_hex(16)
+            db.execute("""INSERT INTO auth_api_tokens(id,user_id,name,token_hash,prefix,scopes,created_at,expires_at)
+                VALUES(?,?,?,?,?,?,?,?)""",
+                       (token_id, actor.user_id, name, _digest(token), token[:12], json.dumps(scopes), now,
+                        now + ttl_seconds if ttl_seconds is not None else None))
+            self._audit(db, actor.user_id, "api_token_created", token_id, name=name, scopes=scopes,
+                        expires_at=now + ttl_seconds if ttl_seconds is not None else None)
+            return {**self._token_row(db.execute("SELECT * FROM auth_api_tokens WHERE id=?", (token_id,)).fetchone()),
+                    "token": token}
+
+    @staticmethod
+    def _token_row(row) -> dict:
+        item = dict(row)
+        item["scopes"] = json.loads(item.pop("scopes"))
+        item["active"] = item["revoked_at"] is None and (item["expires_at"] is None or item["expires_at"] > time.time())
+        return item
+
+    def list_tokens(self, actor: Identity) -> list[dict]:
+        with self._db() as db:
+            if not self._identity(db, actor.user_id):
+                raise HTTPException(401, "登录已失效")
+            rows = db.execute("SELECT * FROM auth_api_tokens WHERE user_id=? ORDER BY created_at DESC",
+                              (actor.user_id,)).fetchall()
+        return [self._token_row(row) for row in rows]
+
+    def revoke_token(self, actor: Identity, token_id: str) -> dict:
+        with self._db(write=True) as db:
+            if not self._identity(db, actor.user_id):
+                raise HTTPException(401, "登录已失效")
+            row = db.execute("SELECT * FROM auth_api_tokens WHERE id=? AND user_id=?", (token_id, actor.user_id)).fetchone()
+            if not row:
+                raise HTTPException(404, "Token 不存在")
+            if row["revoked_at"] is None:
+                db.execute("UPDATE auth_api_tokens SET revoked_at=? WHERE id=?", (time.time(), token_id))
+                self._audit(db, actor.user_id, "api_token_revoked", token_id, name=row["name"])
+            return self._token_row(db.execute("SELECT * FROM auth_api_tokens WHERE id=?", (token_id,)).fetchone())
+
+    def require_token(self, request: Request, token: str) -> Identity:
+        if not token or len(token) > 200 or not re.fullmatch(r"twt_[a-f0-9]{8}_[A-Za-z0-9_-]+", token):
+            raise HTTPException(401, "API Token 格式无效", headers={"WWW-Authenticate": "Bearer"})
+        path = request.url.path
+        if not path.startswith(TOKEN_PATH_PREFIXES):
+            raise HTTPException(403, "API Token 不能访问此接口")
+        now = time.time()
+        with self._db() as db:
+            row = db.execute("SELECT * FROM auth_api_tokens WHERE token_hash=?", (_digest(token),)).fetchone()
+            identity = self._identity(db, row["user_id"]) if row else None
+        if not row or row["revoked_at"] is not None or (row["expires_at"] is not None and row["expires_at"] <= now):
+            raise HTTPException(401, "API Token 已失效或被吊销", headers={"WWW-Authenticate": "Bearer"})
+        if not identity:
+            raise HTTPException(401, "Token 所属账号不可用", headers={"WWW-Authenticate": "Bearer"})
+        if identity.must_change_password:
+            raise HTTPException(403, "所属账号须先修改密码后才能使用 API Token")
+        scopes = self._token_scopes(row["scopes"])
+        needed = required_scope(request.method, path)
+        if needed not in scopes:
+            raise HTTPException(403, f"此 Token 缺少权限 {needed}")
+        retry_after = self._token_rate_limit(row["id"])
+        if retry_after:
+            raise HTTPException(429, "API Token 请求过于频繁", headers={"Retry-After": str(retry_after)})
+        request.state.token_id = row["id"]
+        return Identity(identity.user_id, identity.username, identity.name, identity.role, identity.school_id,
+                        identity.school_name, False, token_id=row["id"], token_scopes=scopes)
+
+    def _token_rate_limit(self, token_id: str) -> int:
+        """每个 Token 独立的滑动窗口限频；进程内计数，与单 worker 部署一致。"""
+        now = time.time()
+        with self._token_lock:
+            hits = self._token_hits.setdefault(token_id, deque())
+            while hits and hits[0] <= now - TOKEN_RATE_WINDOW:
+                hits.popleft()
+            if len(hits) >= TOKEN_RATE_LIMIT:
+                return max(1, int(hits[0] + TOKEN_RATE_WINDOW - now) + 1)
+            hits.append(now)
+        return 0
+
+    def record_api_call(self, token_id: str, user_id: str, method: str, path: str, status: int,
+                        duration_ms: int, pages: int = 0):
+        """审计：接口、状态、耗时、本次提交的作业页数；并刷新最近使用时间。"""
+        with self._db(write=True) as db:
+            self._audit(db, user_id, "api_call", token_id, method=method, path=path, status=status,
+                        duration_ms=duration_ms, pages=pages)
+            db.execute("UPDATE auth_api_tokens SET last_used_at=? WHERE id=?", (time.time(), token_id))
+
+    def token_usage(self, actor: Identity, token_id: str | None = None) -> list[dict]:
+        """账号下 Token 的调用审计（近期），供设置页查看。"""
+        with self._db() as db:
+            if not self._identity(db, actor.user_id):
+                raise HTTPException(401, "登录已失效")
+            rows = db.execute("""SELECT created_at,action,target_id,details FROM auth_audit_logs
+                WHERE actor_user_id=? AND action='api_call' AND (? IS NULL OR target_id=?)
+                ORDER BY id DESC LIMIT 200""", (actor.user_id, token_id, token_id)).fetchall()
+        result = []
+        for row in rows:
+            details = json.loads(row["details"])
+            result.append({"created_at": row["created_at"], "token_id": row["target_id"], **details})
+        return result
 
     def _new_session(self, db, user_id: str) -> str:
         token = secrets.token_urlsafe(32)
@@ -438,6 +613,13 @@ class StatusBody(BaseModel):
     status: Literal["active", "disabled"]
 
 
+class TokenBody(BaseModel):
+    name: str = Field(min_length=1, max_length=60, pattern=r"\S")
+    scopes: list[Literal["grading:read", "grading:write", "report:read"]] = Field(min_length=1)
+    # 留空表示长期有效；最多一年
+    expires_in_days: int | None = Field(default=None, ge=1, le=365)
+
+
 def create_auth_router(auth: AuthService) -> APIRouter:
     def private_response(response: Response):
         response.headers["Cache-Control"] = "private, no-store"
@@ -508,6 +690,31 @@ def create_auth_router(auth: AuthService) -> APIRouter:
     @router.post("/api/admin/users/{user_id}/reset-password")
     def reset_password(user_id: str, identity: Identity = Depends(get_current_identity)):
         return auth.reset_password(identity, user_id)
+
+    @router.get("/api/auth/tokens")
+    def list_tokens(identity: Identity = Depends(get_current_identity)):
+        return auth.list_tokens(identity)
+
+    @router.post("/api/auth/tokens")
+    def create_token(body: TokenBody, request: Request, response: Response,
+                     identity: Identity = Depends(get_current_identity)):
+        if identity.via_token:
+            raise HTTPException(403, "请用浏览器登录后创建 API Token")
+        response.headers["Cache-Control"] = "no-store"
+        ttl = body.expires_in_days * 86400 if body.expires_in_days is not None else None
+        return auth.create_token(identity, body.name, list(body.scopes), ttl)
+
+    @router.delete("/api/auth/tokens/{token_id}")
+    def revoke_token(token_id: str, identity: Identity = Depends(get_current_identity)):
+        if identity.via_token:
+            raise HTTPException(403, "请用浏览器登录后吊销 API Token")
+        return auth.revoke_token(identity, token_id)
+
+    @router.get("/api/auth/tokens/usage")
+    def token_usage(token_id: str | None = None, identity: Identity = Depends(get_current_identity)):
+        if identity.via_token:
+            raise HTTPException(403, "请用浏览器登录后查看调用记录")
+        return auth.token_usage(identity, token_id)
 
     return router
 

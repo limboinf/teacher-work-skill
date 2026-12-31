@@ -9,6 +9,7 @@ import base64
 import binascii
 import os
 from pathlib import Path
+import time
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -37,9 +38,17 @@ app.include_router(create_auth_router(app.state.auth))
 
 @app.middleware("http")
 async def private_api_responses(request: Request, call_next):
+    started = time.perf_counter()
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "private, no-store"
+        # 个人 API Token 的每次调用都留审计：接口、状态、耗时、本次提交的页数
+        identity = getattr(request.state, "identity", None)
+        token_id = getattr(request.state, "token_id", None)
+        if token_id and identity is not None:
+            app.state.auth.record_api_call(
+                token_id, identity.user_id, request.method, request.url.path, response.status_code,
+                int((time.perf_counter() - started) * 1000), getattr(request.state, "pages_submitted", 0))
     return response
 
 
@@ -116,6 +125,7 @@ def list_batches(
 
 @app.post("/api/batches")
 async def create_batch(
+    request: Request,
     files: list[UploadFile] = File(...),
     title: str = Form(""),
     subject: str = Form(""),
@@ -126,6 +136,7 @@ async def create_batch(
     identity: Identity = Depends(teacher_identity),
 ):
     uploads = [(f.filename or "image", await f.read()) for f in files]
+    request.state.pages_submitted = len(uploads)
     try:
         batch_id = service.create_batch(
             title,
@@ -224,9 +235,10 @@ def delete_batch(batch_id: str, identity: Identity = Depends(teacher_identity)):
 
 
 @app.post("/api/batches/{batch_id}/pages")
-async def append_pages(batch_id: str, files: list[UploadFile] = File(...),
+async def append_pages(batch_id: str, request: Request, files: list[UploadFile] = File(...),
                        identity: Identity = Depends(teacher_identity)):
     uploads = [(f.filename or "image", await f.read()) for f in files]
+    request.state.pages_submitted = len(uploads)
     try:
         page_ids = service.add_pages(batch_id, uploads, school_id=identity.school_id,
                                      owner_user_id=identity.user_id)

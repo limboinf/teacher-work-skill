@@ -38,6 +38,27 @@ pnpm --dir web dev
 
 前端测试：`pnpm --dir web test`（需要 Playwright 的 Chromium；若本机已有其它版本的 headless shell，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向它）。
 
+### 个人 API Token（给脚本 / 外部 Agent）
+
+「设置 → 账号安全 → API Token」可自助创建：命名、选权限范围、设有效期（最长 365 天），明文只显示一次（服务端只存 SHA-256 哈希），可随时吊销。请求时带 `Authorization: Bearer <token>`，不需要 Cookie 和 CSRF：
+
+```bash
+# 只读 Token：列出我的批次、取学情报告
+curl -H "Authorization: Bearer twt_xxxx_xxx" https://teacher.moneycuter.com/api/batches
+curl -H "Authorization: Bearer twt_xxxx_xxx" -o 报告.html "https://teacher.moneycuter.com/api/batches/<id>/report?format=html"
+
+# 含 grading:write 的 Token：提交批次
+curl -H "Authorization: Bearer twt_xxxx_xxx" -F subject=math -F grade=g7 -F files=@作业.png https://teacher.moneycuter.com/api/batches
+```
+
+| scope | 允许 |
+|---|---|
+| `grading:read` | 读取自己的批次、页面、结果、原图与局部截图 |
+| `grading:write` | 创建批次、补传页面、重试、保存复核/批语/作文评分、重命名与删除批次 |
+| `report:read` | 学情报告（JSON/HTML/Markdown）、整批留痕图 ZIP、整班打印 PDF |
+
+Token 只能访问 `/api/batches*`、`/api/pages*`、`/api/grading/options`，账号与管理接口一律 403；权限按接口自动判定（写操作要 `grading:write`，报告/导出要 `report:read`）。每个 Token 独立限频（5 分钟 600 次，超限 429 并带 `Retry-After`），每次调用写入审计（接口、状态码、耗时、本次提交页数），设置页可查最近记录。多租户隔离与浏览器会话一致：Token 只能操作所属老师自己的批次。
+
 本地后端测试依赖：`pip install -r requirements-dev.txt`；运行 `.venv/bin/python -m unittest discover -s tests`。
 
 ## 标准答案批改方案（尚未实现）
@@ -150,3 +171,5 @@ app/homework_marker.py
 仓库 Secrets：`TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`、`ALIYUN_OSS_ACCESS_KEY_ID`、`ALIYUN_OSS_ACCESS_KEY_SECRET`、`DEPLOY_SSH_PRIVATE_KEY`、`DEPLOY_SSH_KNOWN_HOSTS`。Variables：`TENCENTCLOUD_REGION`、`ALIYUN_OSS_BUCKET`、`ALIYUN_OSS_ENDPOINT`、`DEPLOY_HOST`、`DEPLOY_USER`。后端当前使用广州区域，区域变量暂不改变实际调用位置。
 
 部署会重启 API；检查运行任务与重启之间仍存在短暂竞态，建议在无人提交任务时操作。若流程失败，请先查看 Actions 日志及服务器容器状态，确认前后端版本后再重新部署。
+
+Nginx 配置（`deploy/nginx.conf`）由服务器手动安装到 `/etc/nginx/conf.d/teacher.conf`，部署脚本不会覆盖它。启用个人 API Token 前，需要把新版配置同步到服务器并 `nginx -s reload`：`/api/` 的 location 必须保留 `Authorization` 头（旧版会清空，导致 Bearer Token 永远到不了后端），OSS 的 location 仍应清空。
