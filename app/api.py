@@ -375,9 +375,12 @@ def page_result(page_id: str, identity: Identity = Depends(teacher_identity)):
 
 
 class VerdictChange(BaseModel):
+    """一次复核动作：改判（is_correct 可为 null=待定）、仅确认、写批语可任意组合。"""
     question_index: int
     answer_index: int
-    is_correct: bool | None
+    is_correct: bool | None = None
+    confirm: bool = False
+    teacher_comment: str | None = None
 
 
 class MarkChange(BaseModel):
@@ -406,7 +409,7 @@ def save_canvas(page_id: str, body: CanvasSave, identity: Identity = Depends(tea
             body.page_index,
             body.expected_revision,
             body.annotations,
-            [v.model_dump() for v in body.verdicts],
+            [v.model_dump(exclude_unset=True) for v in body.verdicts],
             body.event_id,
             [m.model_dump() for m in body.marks],
         )

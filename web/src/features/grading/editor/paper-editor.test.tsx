@@ -271,12 +271,195 @@ describe('read-only school grading detail', () => {
       </QueryClientProvider>
     )
     await userEvent.click(screen.getByRole('button', { name: '改年级' }))
-    await userEvent.click(screen.getByRole('combobox', { name: '切换批次年级' }))
+    await userEvent.click(
+      screen.getByRole('combobox', { name: '切换批次年级' })
+    )
     await userEvent.click(screen.getByRole('option', { name: '九年级' }))
     await userEvent.click(screen.getByRole('button', { name: '应用' }))
 
     await vi.waitFor(() =>
       expect(updateProfile).toHaveBeenCalledWith('b1', { grade: 'g9' })
     )
+  })
+
+  describe('review desk actions', () => {
+    const answer = (
+      fields: Partial<PageResult['pages'][0]['questions'][0]['answers'][0]>
+    ) => ({
+      handwriting: '2',
+      is_correct: true,
+      right_answer: '2',
+      analysis: '',
+      box: [],
+      ...fields,
+    })
+    const fixture: PageResult = {
+      ...result,
+      pages: [
+        {
+          image_name: 'test.png',
+          width: 300,
+          height: 400,
+          teacher_annotations: [
+            {
+              id: 'note',
+              type: 'text',
+              x: 10,
+              y: 20,
+              text: '已有批语',
+              color: '#d92d20',
+              font_size: 24,
+            },
+          ],
+          questions: [
+            {
+              index: '1',
+              type: '填空',
+              title: '1 + 1',
+              knowledge_points: [],
+              answers: [
+                answer({}),
+                answer({
+                  handwriting: '3',
+                  is_correct: false,
+                  needs_review: true,
+                }),
+                answer({
+                  handwriting: '4',
+                  is_correct: false,
+                  llm_review: {
+                    verdict: true,
+                    confidence: 'high',
+                    agree: false,
+                    reason: '像 2',
+                  },
+                }),
+                answer({
+                  is_correct: false,
+                  reviewed: true,
+                  teacher_comment: '已看过',
+                }),
+              ],
+            },
+          ],
+        },
+      ],
+    }
+
+    beforeEach(() => {
+      localStorage.clear()
+      vi.spyOn(gradingApi, 'getResult').mockResolvedValue(fixture)
+    })
+
+    it('filters to answers that still need review', async () => {
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          <PaperEditor pageId='page1' />
+        </QueryClientProvider>
+      )
+      await expect
+        .element(screen.getByRole('button', { name: '只看待复核（2）' }))
+        .toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: /只看待复核/ }))
+      await expect
+        .element(screen.getByText('3', { exact: true }))
+        .toBeInTheDocument()
+      await expect
+        .element(screen.getByText('4', { exact: true }))
+        .toBeInTheDocument()
+      await expect.element(screen.getByText('已看过')).not.toBeInTheDocument()
+    })
+
+    it('confirms only high-confidence unreviewed answers in one click', async () => {
+      const save = vi
+        .spyOn(gradingApi, 'saveCanvas')
+        .mockResolvedValue({ revision: 2 })
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          <PaperEditor pageId='page1' />
+        </QueryClientProvider>
+      )
+      await userEvent.click(
+        screen.getByRole('button', { name: '一键确认高置信度判定（1）' })
+      )
+      await expect
+        .element(screen.getByRole('button', { name: '已确认' }).first())
+        .toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: '保存批改' }))
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          'page1',
+          expect.objectContaining({
+            verdicts: [{ question_index: 0, answer_index: 0, confirm: true }],
+            annotations: fixture.pages[0].teacher_annotations,
+          })
+        )
+      )
+    })
+
+    it('adopts the LLM verdict as a normal, traceable override', async () => {
+      const save = vi
+        .spyOn(gradingApi, 'saveCanvas')
+        .mockResolvedValue({ revision: 2 })
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          <PaperEditor pageId='page1' />
+        </QueryClientProvider>
+      )
+      await userEvent.click(
+        screen.getByRole('button', { name: '采纳 LLM 判定（对）' })
+      )
+      await userEvent.click(screen.getByRole('button', { name: '保存批改' }))
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          'page1',
+          expect.objectContaining({
+            verdicts: [
+              { question_index: 0, answer_index: 2, is_correct: true },
+            ],
+          })
+        )
+      )
+    })
+
+    it('writes free-text and quick comments per answer', async () => {
+      const save = vi
+        .spyOn(gradingApi, 'saveCanvas')
+        .mockResolvedValue({ revision: 2 })
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          <PaperEditor pageId='page1' />
+        </QueryClientProvider>
+      )
+      const comment = screen.getByLabelText('批语', { exact: true }).nth(0)
+      await userEvent.fill(comment, '进步很大')
+      await userEvent.click(screen.getByRole('button', { name: '常用' }).nth(0))
+      await userEvent.click(screen.getByRole('button', { name: '字迹工整' }))
+      await expect.element(comment).toHaveValue('进步很大 字迹工整')
+      // 已复核的作答回显服务器保存的批语
+      await expect
+        .element(screen.getByLabelText('批语', { exact: true }).nth(3))
+        .toHaveValue('已看过')
+      await userEvent.click(screen.getByRole('button', { name: '保存批改' }))
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          'page1',
+          expect.objectContaining({
+            verdicts: [
+              {
+                question_index: 0,
+                answer_index: 0,
+                teacher_comment: '进步很大 字迹工整',
+              },
+            ],
+          })
+        )
+      )
+      // 常用批语本机记住最近使用
+      await userEvent.click(screen.getByRole('button', { name: '常用' }).nth(1))
+      await expect
+        .element(screen.getByRole('button', { name: '进步很大 字迹工整' }).first())
+        .toBeInTheDocument()
+    })
   })
 })

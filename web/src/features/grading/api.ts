@@ -300,6 +300,7 @@ export type Answer = {
   consistency_conflict?: boolean
   llm_review?: LlmReview
   mark?: MarkPlacement
+  teacher_comment?: string
 }
 
 export type Question = {
@@ -307,6 +308,10 @@ export type Question = {
   subject?: string
   type: string
   title: string
+  options?: string[]
+  right_answer?: string
+  analysis?: string
+  box?: Point[] | null
   knowledge_points: string[]
   review_flags?: string[]
   answers: Answer[]
@@ -355,10 +360,13 @@ export type PageResult = {
   pages: ResultPage[]
 }
 
+// 一次复核动作：改判、仅确认、写批语可任意组合；is_correct 为 null 表示待定
 export type VerdictChange = {
   question_index: number
   answer_index: number
-  is_correct: boolean | null
+  is_correct?: boolean | null
+  confirm?: boolean
+  teacher_comment?: string
 }
 
 export type MarkChange = MarkPlacement & {

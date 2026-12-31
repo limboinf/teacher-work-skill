@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
@@ -29,6 +30,7 @@ import {
 } from './api'
 import { BatchMenu } from './batch-menu'
 import { PaperEditor } from './editor/paper-editor'
+import { QuestionStrip } from './editor/question-strip'
 import { GradingProgress } from './progress'
 import { useFocusMode } from './use-focus-mode'
 
@@ -40,6 +42,7 @@ export function GradingBatch({
   pageId?: string
 }) {
   const navigate = useNavigate()
+  const [view, setView] = useState<'page' | 'question'>('page')
   useFocusMode()
   const { data: batch, error } = useQuery({
     queryKey: gradingKey('batch', batchId),
@@ -93,6 +96,33 @@ export function GradingBatch({
         )}
         <div className='ms-auto flex items-center gap-2'>
           {batch && batch.done > 0 && (
+            <div
+              className='hidden grid-cols-2 gap-1 rounded-md bg-muted p-1 text-xs sm:grid'
+              role='group'
+              aria-label='复核方式'
+            >
+              {[
+                { value: 'page', label: '逐页复核' },
+                { value: 'question', label: '按题复核' },
+              ].map(({ value, label }) => (
+                <button
+                  key={value}
+                  type='button'
+                  aria-pressed={view === value}
+                  onClick={() => setView(value as 'page' | 'question')}
+                  className={cn(
+                    'rounded px-2 py-1 font-medium transition-colors',
+                    view === value
+                      ? 'bg-background text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {batch && batch.done > 0 && (
             <Button size='sm' variant='outline' asChild>
               <Link
                 to='/grading/$batchId/report'
@@ -114,43 +144,55 @@ export function GradingBatch({
           <p className='p-6 text-sm text-destructive'>{error.message}</p>
         )}
         <div className='flex min-h-0 flex-1 border-t'>
-          {pages.length > 1 && (
-            <div className='w-28 shrink-0 border-e xl:w-36'>
-              <ScrollArea className='h-full'>
-                <div className='space-y-2 p-2'>
-                  {pages.map((p) => (
-                    <PageThumb
-                      key={p.id}
-                      page={p}
-                      active={p.id === current?.id}
-                      onClick={() => select(p.id)}
-                    />
-                  ))}
-                </div>
-              </ScrollArea>
+          {view === 'question' && pages.length > 0 ? (
+            <div className='min-w-0 flex-1'>
+              <QuestionStrip
+                batchId={batchId}
+                pages={pages}
+                readOnly={readOnly}
+              />
             </div>
-          )}
-          <div className='min-w-0 flex-1'>
-            {current && current.status === 'done' ? (
-              <PaperEditor
-                key={`${current.id}-${readOnly}`}
-                batchId={batchId}
-                pageId={current.id}
-                readOnly={readOnly}
-              />
-            ) : current ? (
-              <PageStatus
-                page={current}
-                batchId={batchId}
-                etaSeconds={batch?.eta_seconds}
-                readOnly={readOnly}
-              />
-            ) : (
-              <div className='flex h-full items-center justify-center text-muted-foreground'>
-                <Loader2 className='me-2 size-4 animate-spin' /> 载入中…
+          ) : (
+            <>
+              {pages.length > 1 && (
+                <div className='w-28 shrink-0 border-e xl:w-36'>
+                  <ScrollArea className='h-full'>
+                    <div className='space-y-2 p-2'>
+                      {pages.map((p) => (
+                        <PageThumb
+                          key={p.id}
+                          page={p}
+                          active={p.id === current?.id}
+                          onClick={() => select(p.id)}
+                        />
+                      ))}
+                    </div>
+                  </ScrollArea>
+                </div>
+              )}
+              <div className='min-w-0 flex-1'>
+                {current && current.status === 'done' ? (
+                  <PaperEditor
+                    key={`${current.id}-${readOnly}`}
+                    batchId={batchId}
+                    pageId={current.id}
+                    readOnly={readOnly}
+                  />
+                ) : current ? (
+                  <PageStatus
+                    page={current}
+                    batchId={batchId}
+                    etaSeconds={batch?.eta_seconds}
+                    readOnly={readOnly}
+                  />
+                ) : (
+                  <div className='flex h-full items-center justify-center text-muted-foreground'>
+                    <Loader2 className='me-2 size-4 animate-spin' /> 载入中…
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            </>
+          )}
         </div>
       </Main>
     </>

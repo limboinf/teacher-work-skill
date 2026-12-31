@@ -107,6 +107,42 @@ class CanvasPersistenceTests(unittest.TestCase):
         self.assertEqual(saved["pages"][0]["teacher_annotations"][0]["color"], "#b32628")
         self.assertEqual(saved["stats"]["unknown"], 3)
 
+    def test_confirm_only_marks_reviewed_without_changing_verdict_or_stats(self):
+        before = self.result()
+        self.save(verdicts=[{"question_index": 0, "answer_index": 0, "confirm": True},
+                            {"question_index": 0, "answer_index": 1, "confirm": True}])
+        after = self.result()
+        self.assertEqual(after["stats"], before["stats"])
+        answers = after["pages"][0]["questions"][0]["answers"]
+        self.assertEqual([a["is_correct"] for a in answers], [False, None])
+        self.assertTrue(all(a["reviewed"] for a in answers))
+        self.assertNotIn("ai_is_correct", answers[0])
+        self.assertEqual(answers[0]["teacher_comment"], "原有批语")
+
+    def test_comment_can_be_written_alone_or_with_a_verdict(self):
+        self.save(verdicts=[{"question_index": 0, "answer_index": 0, "teacher_comment": "  计算再细心些  "},
+                            {"question_index": 0, "answer_index": 1, "is_correct": True,
+                             "teacher_comment": "有进步", "confirm": True}])
+        answers = self.result()["pages"][0]["questions"][0]["answers"]
+        self.assertEqual((answers[0]["teacher_comment"], answers[0]["is_correct"], answers[0].get("reviewed")),
+                         ("计算再细心些", False, None))
+        self.assertEqual((answers[1]["teacher_comment"], answers[1]["is_correct"], answers[1]["reviewed"]),
+                         ("有进步", True, True))
+        self.assertFalse(answers[1]["needs_review"])
+        self.save(verdicts=[{"question_index": 0, "answer_index": 0, "teacher_comment": ""}], revision=1, event="clear")
+        self.assertEqual(self.result()["pages"][0]["questions"][0]["answers"][0]["teacher_comment"], "")
+
+    def test_empty_or_invalid_review_actions_are_rejected(self):
+        before = self.result()
+        for change in ({"question_index": 0, "answer_index": 0},
+                       {"question_index": 0, "answer_index": 0, "is_correct": "yes", "confirm": True},
+                       {"question_index": 0, "answer_index": 0, "confirm": 1},
+                       {"question_index": 0, "answer_index": 0, "teacher_comment": "长" * 501},
+                       {"question_index": 0, "answer_index": 0, "teacher_comment": 5}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.save(verdicts=[change])
+            self.assertEqual(self.result(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

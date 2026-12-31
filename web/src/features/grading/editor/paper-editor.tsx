@@ -29,11 +29,13 @@ import {
   type GradeId,
   type MarkPlacement,
   type PageResult,
+  type VerdictChange,
   gradingApi,
   gradingKey,
 } from '../api'
 import { PaperStage, type PaperStageHandle } from './paper-stage'
 import { QuestionPanel } from './question-panel'
+import { isHighConfidence, rememberComments } from './review-rules'
 import { Toolbar } from './toolbar'
 import { type ToolSettings, toolShortcuts } from './tools'
 import { type Snapshot, useEditorState, verdictKey } from './use-editor-state'
@@ -127,6 +129,8 @@ function readDraft(key: string): Snapshot | null {
       items: draft.items ?? [],
       verdicts: draft.verdicts ?? {},
       marks: draft.marks ?? {},
+      comments: draft.comments ?? {},
+      confirms: draft.confirms ?? {},
     }
   } catch {
     return null
@@ -149,7 +153,13 @@ function EditorSession({
   const storageKey = draftKey(result.page_id, result.revision)
 
   const baseline = useMemo<Snapshot>(
-    () => ({ items: page.teacher_annotations ?? [], verdicts: {}, marks: {} }),
+    () => ({
+      items: page.teacher_annotations ?? [],
+      verdicts: {},
+      marks: {},
+      comments: {},
+      confirms: {},
+    }),
     [page.teacher_annotations]
   )
   const [restored] = useState(() => (readOnly ? null : readDraft(storageKey)))
@@ -223,13 +233,68 @@ function EditorSession({
     })
     .filter((c) => !sameMark(c, serverMark(c.question_index, c.answer_index)))
 
+  // 批语：以服务器保存的为基线，只提交改过的
+  const serverComment = (qi: number, ai: number) =>
+    questions[qi]?.answers[ai]?.teacher_comment ?? ''
+  const commentOf = (qi: number, ai: number) =>
+    snapshot.comments[verdictKey(qi, ai)] ?? serverComment(qi, ai)
+  const isConfirmed = (qi: number, ai: number) =>
+    snapshot.confirms[verdictKey(qi, ai)] === true ||
+    Boolean(questions[qi]?.answers[ai]?.reviewed)
+  const commentChanges = Object.entries(snapshot.comments)
+    .map(([key, text]) => {
+      const [qi, ai] = key.split('-').map(Number)
+      return { question_index: qi, answer_index: ai, teacher_comment: text }
+    })
+    .filter(
+      (c) =>
+        (c.teacher_comment ?? '').trim() !==
+        serverComment(c.question_index, c.answer_index).trim()
+    )
+  // 改判、确认、批语合并成每处作答最多一条动作，后端一次事务落库
+  const reviewChanges = (() => {
+    const merged = new Map<string, VerdictChange>()
+    const add = (key: string, change: VerdictChange) =>
+      merged.set(key, { ...merged.get(key), ...change })
+    for (const change of verdictChanges)
+      add(verdictKey(change.question_index, change.answer_index), change)
+    for (const key of Object.keys(snapshot.confirms)) {
+      const [qi, ai] = key.split('-').map(Number)
+      if (!questions[qi]?.answers[ai]?.reviewed)
+        add(key, { question_index: qi, answer_index: ai, confirm: true })
+    }
+    for (const change of commentChanges)
+      add(verdictKey(change.question_index, change.answer_index), change)
+    return [...merged.values()]
+  })()
+
+  const bulkConfirmable = questions.flatMap((q, qi) =>
+    q.answers.flatMap((a, ai) => {
+      const key = verdictKey(qi, ai)
+      return a.reviewed || snapshot.confirms[key]
+        ? []
+        : isHighConfidence(a, verdictOf(qi, ai))
+          ? [{ key, qi, ai }]
+          : []
+    })
+  )
+  const bulkConfirm = () =>
+    editor.confirmMany(bulkConfirmable.map((item) => item.key))
+  const confirm = (qi: number, ai: number) =>
+    editor.confirmMany([verdictKey(qi, ai)])
+  // 采纳 LLM 第二意见：就是一次普通改判，仍可撤销、仍保留 AI 原判
+  const adoptLlm = (qi: number, ai: number) => {
+    const verdict = questions[qi]?.answers[ai]?.llm_review?.verdict
+    if (verdict !== undefined && verdict !== null) setVerdict(qi, ai, verdict)
+  }
+
   // 画了又擦掉、改了又改回，都不算未保存
   const itemsChanged = useMemo(
     () => JSON.stringify(snapshot.items) !== JSON.stringify(baseline.items),
     [snapshot.items, baseline.items]
   )
   const dirty =
-    verdictChanges.length > 0 || markChanges.length > 0 || itemsChanged
+    reviewChanges.length > 0 || markChanges.length > 0 || itemsChanged
 
   useEffect(() => {
     if (restored) {
@@ -284,9 +349,11 @@ function EditorSession({
         expected_revision: result.revision,
         event_id: crypto.randomUUID(),
         annotations: snapshot.items,
-        verdicts: verdictChanges,
+        verdicts: reviewChanges,
         marks: markChanges,
       })
+      if (commentChanges.length)
+        rememberComments(commentChanges.map((c) => c.teacher_comment ?? ''))
       localStorage.removeItem(storageKey)
       toast.success('已保存，AI 原始判定已留痕')
       await queryClient.invalidateQueries({ queryKey: ['grading'] })
@@ -381,9 +448,17 @@ function EditorSession({
     questions,
     verdictOf,
     markOf,
+    commentOf,
+    isConfirmed,
+    bulkConfirmable: bulkConfirmable.length,
     selectedAnswer,
     onSetVerdict: setVerdict,
     onSetMark: setMark,
+    onSetComment: (qi: number, ai: number, text: string) =>
+      editor.setComment(verdictKey(qi, ai), text),
+    onConfirm: confirm,
+    onBulkConfirm: bulkConfirm,
+    onAdoptLlm: adoptLlm,
     onChangeGrade: readOnly || !batchId ? undefined : changeGrade,
     changingGrade,
   }

@@ -35,6 +35,15 @@ vi.mock('./editor/paper-editor', () => ({
     <p>{readOnly ? '只读详情' : '可编辑详情'}</p>
   ),
 }))
+vi.mock('./editor/question-strip', () => ({
+  QuestionStrip: ({
+    readOnly,
+    pages,
+  }: {
+    readOnly?: boolean
+    pages: { id: string }[]
+  }) => <p>{`按题视图 ${pages.length} 页 ${readOnly ? '只读' : '可编辑'}`}</p>,
+}))
 
 const batch: Batch = {
   id: 'b1',
@@ -178,5 +187,24 @@ describe('school administrator grading detail permissions', () => {
     expect(addPages).toHaveBeenCalledTimes(1)
     expect(addPages.mock.calls[0][0]).toBe('b1')
     expect(addPages.mock.calls[0][1].map((f) => f.name)).toEqual(['补传.png'])
+  })
+
+  it('switches between per-page review and the by-question strip', async () => {
+    vi.spyOn(gradingApi, 'getBatch').mockResolvedValue({
+      ...batch,
+      owner_user_id: 'admin1',
+      can_edit: true,
+      done: 1,
+      pages: [{ ...batch.pages[0], status: 'done' }],
+    })
+    const screen = await showBatch()
+    await expect.element(screen.getByText('可编辑详情')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '按题复核' }))
+    await expect
+      .element(screen.getByText('按题视图 1 页 可编辑'))
+      .toBeInTheDocument()
+    await expect.element(screen.getByText('可编辑详情')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '逐页复核' }))
+    await expect.element(screen.getByText('可编辑详情')).toBeInTheDocument()
   })
 })

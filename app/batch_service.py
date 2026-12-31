@@ -39,6 +39,7 @@ from . import homework_marker as marker
 
 SUBMIT_INTERVAL = 6.2
 MAX_TITLE_LENGTH = 100
+MAX_COMMENT_LENGTH = 500
 # 云端任务彼此独立：按限流逐张提交，已提交的并行轮询，不必等上一张批完。
 MAX_PARALLEL_POLLS = 10
 # 预计耗时取同模式最近若干张的中位数；没有历史时用保守默认值。
@@ -644,8 +645,16 @@ class BatchService:
                 qi, ai, value = change.get("question_index"), change.get("answer_index"), change.get("is_correct")
                 if any(isinstance(i, bool) or not isinstance(i, int) or i < 0 for i in (qi, ai)):
                     raise ValueError("题目位置不存在")
-                if "is_correct" not in change or (value is not None and not isinstance(value, bool)):
+                has_verdict = "is_correct" in change
+                if has_verdict and (value is not None and not isinstance(value, bool)):
                     raise ValueError("判定必须为正确、错误或未判定")
+                confirm, comment = change.get("confirm", False), change.get("teacher_comment")
+                if not isinstance(confirm, bool):
+                    raise ValueError("确认标记无效")
+                if comment is not None and (not isinstance(comment, str) or len(comment) > MAX_COMMENT_LENGTH):
+                    raise ValueError(f"批语不能超过 {MAX_COMMENT_LENGTH} 个字")
+                if not has_verdict and not confirm and comment is None:
+                    raise ValueError("改判内容无效")
                 if (qi, ai) in seen:
                     raise ValueError("同一作答不能重复改判")
                 seen.add((qi, ai))
@@ -653,8 +662,14 @@ class BatchService:
                     answer = page["questions"][qi]["answers"][ai]
                 except (KeyError, IndexError, TypeError):
                     raise ValueError("题目位置不存在") from None
-                answer.setdefault("ai_is_correct", answer.get("is_correct"))
-                answer.update(is_correct=value, reviewed=True, needs_review=False)
+                if has_verdict:
+                    answer.setdefault("ai_is_correct", answer.get("is_correct"))
+                    answer["is_correct"] = value
+                # 改判、确认都代表老师看过了：清掉系统标记，进入已复核统计
+                if has_verdict or confirm:
+                    answer.update(reviewed=True, needs_review=False)
+                if comment is not None:
+                    answer["teacher_comment"] = comment.strip()
             extent = max(float(page.get("width") or 1080), float(page.get("height") or 1440))
             placed = set()
             for change in marks:

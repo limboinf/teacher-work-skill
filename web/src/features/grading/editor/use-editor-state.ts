@@ -1,12 +1,22 @@
 import { useReducer } from 'react'
 import { type Annotation, type MarkPlacement } from '../api'
 
-// 一次可撤销的编辑快照：老师笔迹 + 改判 + 判定标记摆放（后两者键为 "题序-作答序"）
+// 一次可撤销的编辑快照：老师笔迹 + 改判 + 判定标记摆放 + 批语 + 确认（键为 "题序-作答序"）
 export type Snapshot = {
   items: Annotation[]
   verdicts: Record<string, boolean | null>
   marks: Record<string, MarkPlacement>
+  comments: Record<string, string>
+  confirms: Record<string, true>
 }
+
+export const emptySnapshot = (): Snapshot => ({
+  items: [],
+  verdicts: {},
+  marks: {},
+  comments: {},
+  confirms: {},
+})
 
 type State = { present: Snapshot; past: Snapshot[]; future: Snapshot[] }
 
@@ -85,5 +95,22 @@ export function useEditorState(initial: Snapshot) {
       commit((s) => ({ ...s, verdicts: { ...s.verdicts, [key]: value } })),
     setMark: (key: string, mark: MarkPlacement) =>
       commit((s) => ({ ...s, marks: { ...s.marks, [key]: mark } })),
+    setComment: (key: string, text: string) =>
+      commit((s) => ({
+        ...s,
+        comments: { ...s.comments, [key]: text },
+      })),
+    // 批量确认一次提交，撤销时整批一起回退
+    confirmMany: (keys: string[]) =>
+      commit((s) => {
+        if (!keys.some((key) => !s.confirms[key])) return s
+        return {
+          ...s,
+          confirms: {
+            ...s.confirms,
+            ...Object.fromEntries(keys.map((key) => [key, true as const])),
+          },
+        }
+      }),
   }
 }

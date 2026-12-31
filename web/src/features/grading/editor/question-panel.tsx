@@ -1,14 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
-  Bot,
-  Check,
+  CheckCheck,
   Eye,
-  HelpCircle,
   Info,
   Loader2,
-  ShieldAlert,
-  X,
+  Bot,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -27,16 +24,18 @@ import {
   type EssayReview,
   type GradeId,
   type GradingProfile,
-  type LlmReview,
   type LlmSummary,
   type MarkPlacement,
   type Question,
   type ReviewSummary,
 } from '../api'
+import { AnswerReviewCard } from './answer-review-card'
 import { EssayReviewCard } from './essay-review-card'
-import { plainText } from './math-text'
+import { needsReview } from './review-rules'
 import { RichText } from './rich-text'
 import { verdictKey } from './use-editor-state'
+
+type FilterMode = 'all' | 'attention' | 'review'
 
 type QuestionPanelProps = {
   readOnly?: boolean
@@ -47,10 +46,17 @@ type QuestionPanelProps = {
   questions: Question[]
   verdictOf: (questionIndex: number, answerIndex: number) => boolean | null
   markOf: (questionIndex: number, answerIndex: number) => MarkPlacement
+  commentOf: (questionIndex: number, answerIndex: number) => string
+  isConfirmed: (questionIndex: number, answerIndex: number) => boolean
+  bulkConfirmable?: number
   selectedAnswer: string | null
   onSelect: (key: string) => void
   onSetVerdict: (qi: number, ai: number, value: boolean | null) => void
   onSetMark: (qi: number, ai: number, mark: MarkPlacement) => void
+  onSetComment: (qi: number, ai: number, text: string) => void
+  onConfirm: (qi: number, ai: number) => void
+  onBulkConfirm: () => void
+  onAdoptLlm: (qi: number, ai: number) => void
   onChangeGrade?: (grade: GradeId) => Promise<void> | void
   changingGrade?: boolean
 }
@@ -63,78 +69,11 @@ const GRADE_GROUPS = (['primary_low', 'primary_high', 'middle'] as const).map(
   })
 )
 
-const llmVerdictText = (review: LlmReview) =>
-  review.verdict === true ? '对' : review.verdict === false ? '错' : '无法确认'
-
-// LLM 第二意见：一致时只显示“双重确认”，不一致或无法确认时展开理由和参考答案
-function LlmOpinion({ review }: { review: LlmReview }) {
-  if (review.error) {
-    return (
-      <p className='flex items-center gap-1 text-[11px] text-muted-foreground'>
-        <Bot className='size-3.5' /> LLM 复核未完成，保留 AI 原判
-      </p>
-    )
-  }
-  if (review.agree === true) {
-    return (
-      <p className='flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400'>
-        <Bot className='size-3.5' /> LLM 复核一致 · 双重确认
-      </p>
-    )
-  }
-  return (
-    <div className='space-y-0.5 rounded border border-sky-500/30 bg-sky-500/5 px-2 py-1.5 text-[11px] leading-snug'>
-      <div className='flex items-center gap-1 font-medium text-sky-800 dark:text-sky-300'>
-        <Bot className='size-3.5' /> LLM 复核判{llmVerdictText(review)}
-        {review.confidence === 'low' && '（低置信）'}
-      </div>
-      {review.student_answer && (
-        <div>
-          读到作答：
-          <RichText text={review.student_answer} />
-        </div>
-      )}
-      {review.reference_answer && (
-        <div>
-          LLM 参考答案：
-          <RichText text={review.reference_answer} />
-        </div>
-      )}
-      {review.reason && (
-        <div className='text-muted-foreground'>
-          <RichText text={review.reason} />
-        </div>
-      )}
-    </div>
-  )
-}
-
-const normalize = (text: string) =>
-  plainText(text).replace(/[\s.。,，;；]/g, '')
-
-const verdictText = (v: boolean | null) =>
-  v === true ? '对' : v === false ? '错' : '待定'
-
-const options = [
-  {
-    value: true,
-    label: '对',
-    icon: Check,
-    on: 'bg-emerald-600 text-white border-emerald-600',
-  },
-  {
-    value: false,
-    label: '错',
-    icon: X,
-    on: 'bg-red-600 text-white border-red-600',
-  },
-  {
-    value: null,
-    label: '待定',
-    icon: HelpCircle,
-    on: 'bg-amber-500 text-white border-amber-500',
-  },
-] as const
+const FILTERS: { value: FilterMode; label: string }[] = [
+  { value: 'all', label: '全部作答' },
+  { value: 'attention', label: '错题与待复核' },
+  { value: 'review', label: '只看待复核' },
+]
 
 export function QuestionPanel({
   readOnly = false,
@@ -145,15 +84,22 @@ export function QuestionPanel({
   questions,
   verdictOf,
   markOf,
+  commentOf,
+  isConfirmed,
+  bulkConfirmable = 0,
   selectedAnswer,
   onSelect,
   onSetVerdict,
   onSetMark,
+  onSetComment,
+  onConfirm,
+  onBulkConfirm,
+  onAdoptLlm,
   onChangeGrade,
   changingGrade = false,
 }: QuestionPanelProps) {
   const refs = useRef(new Map<string, HTMLDivElement>())
-  const [filterMode, setFilterMode] = useState<'all' | 'attention'>('all')
+  const [filterMode, setFilterMode] = useState<FilterMode>('all')
   const [editingGrade, setEditingGrade] = useState(false)
   const [nextGrade, setNextGrade] = useState<GradeId>(profile?.grade ?? 'g5')
 
@@ -163,6 +109,26 @@ export function QuestionPanel({
         .get(selectedAnswer)
         ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
   }, [selectedAnswer])
+
+  const matchesFilter = (qi: number, ai: number, mode: FilterMode) => {
+    const answer = questions[qi]?.answers[ai]
+    if (!answer) return false
+    const value = verdictOf(qi, ai)
+    if (mode === 'all') return true
+    if (mode === 'review') return needsReview(answer, value)
+    return value !== true || Boolean(answer.needs_review)
+  }
+
+  const counts = Object.fromEntries(
+    (['attention', 'review'] as const).map((mode) => [
+      mode,
+      questions.reduce(
+        (sum, q, qi) =>
+          sum + q.answers.filter((_, ai) => matchesFilter(qi, ai, mode)).length,
+        0
+      ),
+    ])
+  ) as Record<'attention' | 'review', number>
 
   const renderProfileCard = () => {
     if (!profile) return null
@@ -261,18 +227,6 @@ export function QuestionPanel({
     )
   }
 
-  const isAttentionItem = (qi: number, ai: number) => {
-    const answer = questions[qi]?.answers[ai]
-    const value = verdictOf(qi, ai)
-    return value !== true || Boolean(answer?.needs_review)
-  }
-
-  const attentionCount = questions.reduce(
-    (sum, q, qi) =>
-      sum + q.answers.filter((_, ai) => isAttentionItem(qi, ai)).length,
-    0
-  )
-
   return (
     <ScrollArea className='h-full'>
       <div className='space-y-4 p-3'>
@@ -315,45 +269,57 @@ export function QuestionPanel({
           </span>
         </div>
 
-        <div className='grid grid-cols-2 gap-1 rounded-md bg-muted p-1 text-xs'>
-          <button
-            type='button'
-            aria-pressed={filterMode === 'all'}
-            onClick={() => setFilterMode('all')}
-            className={cn(
-              'rounded px-2 py-1 font-medium transition-colors',
-              filterMode === 'all'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            全部作答
-          </button>
-          <button
-            type='button'
-            aria-pressed={filterMode === 'attention'}
-            onClick={() => setFilterMode('attention')}
-            className={cn(
-              'rounded px-2 py-1 font-medium transition-colors',
-              filterMode === 'attention'
-                ? 'bg-background text-foreground shadow-xs'
-                : 'text-muted-foreground hover:text-foreground'
-            )}
-          >
-            错题与待复核（{attentionCount}）
-          </button>
+        <div
+          className='grid grid-cols-3 gap-1 rounded-md bg-muted p-1 text-xs'
+          role='group'
+          aria-label='作答筛选'
+        >
+          {FILTERS.map(({ value, label }) => (
+            <button
+              key={value}
+              type='button'
+              aria-pressed={filterMode === value}
+              onClick={() => setFilterMode(value)}
+              className={cn(
+                'rounded px-1 py-1 font-medium transition-colors',
+                filterMode === value
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {label}
+              {value !== 'all' && `（${counts[value]}）`}
+            </button>
+          ))}
         </div>
 
-        {filterMode === 'attention' && attentionCount === 0 && (
+        {!readOnly && (
+          <Button
+            size='sm'
+            variant='outline'
+            className='w-full'
+            disabled={bulkConfirmable === 0}
+            onClick={onBulkConfirm}
+          >
+            <CheckCheck />
+            {bulkConfirmable > 0
+              ? `一键确认高置信度判定（${bulkConfirmable}）`
+              : '本页高置信度判定已全部确认'}
+          </Button>
+        )}
+
+        {filterMode !== 'all' && counts[filterMode] === 0 && (
           <p className='rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground'>
-            本页没有错题或需复核项。
+            {filterMode === 'review'
+              ? '本页没有待复核项。'
+              : '本页没有错题或需复核项。'}
           </p>
         )}
 
         {questions.map((q, qi) => {
           const visibleAnswers = q.answers
             .map((answer, ai) => ({ answer, ai }))
-            .filter(({ ai }) => filterMode === 'all' || isAttentionItem(qi, ai))
+            .filter(({ ai }) => matchesFilter(qi, ai, filterMode))
           if (!visibleAnswers.length) return null
 
           return (
@@ -368,146 +334,46 @@ export function QuestionPanel({
 
               {visibleAnswers.map(({ answer: a, ai }) => {
                 const key = verdictKey(qi, ai)
-                const value = verdictOf(qi, ai)
-                const aiValue =
-                  a.ai_is_correct === undefined ? a.is_correct : a.ai_is_correct
-                const changed = value !== aiValue
-                const autoEscalated =
-                  changed &&
-                  value === null &&
-                  !a.reviewed &&
-                  value === a.is_correct &&
-                  Boolean(a.needs_review)
                 const mark = markOf(qi, ai)
-                const matches =
-                  !!a.handwriting &&
-                  !!a.right_answer &&
-                  normalize(a.handwriting) === normalize(a.right_answer)
-
-                const statusTag = autoEscalated
-                  ? `AI 原判${verdictText(aiValue)} · ${
-                      a.llm_review?.agree === false ? 'LLM 分歧' : '规则'
-                    }转待复核`
-                  : changed
-                    ? `AI 判${verdictText(aiValue)} → 已改判`
-                    : `AI 判${verdictText(aiValue)}`
-
                 return (
                   <div
                     key={key}
                     ref={(el) => {
                       if (el) refs.current.set(key, el)
                     }}
-                    onClick={() => onSelect(key)}
-                    className={cn(
-                      'cursor-pointer space-y-2 rounded-lg border p-2.5 text-sm transition-colors hover:bg-accent/40',
-                      a.needs_review && 'border-amber-500/40 bg-amber-500/5',
-                      selectedAnswer === key &&
-                        'border-primary bg-accent/40 ring-1 ring-primary'
-                    )}
                   >
-                    <div className='flex items-start justify-between gap-2'>
-                      <div className='min-w-0 space-y-0.5'>
-                        <div className='font-medium break-all'>
-                          {a.handwriting ? (
-                            <RichText text={a.handwriting} />
-                          ) : (
-                            '（未识别出作答）'
-                          )}
-                        </div>
-                        {a.right_answer && !matches && (
-                          <div className='text-xs break-all text-muted-foreground'>
-                            {profile?.engine === 'essay_mark'
-                              ? '建议修改：'
-                              : '参考答案：'}
-                            <RichText text={a.right_answer} />
-                          </div>
-                        )}
-                        {matches && (
-                          <div className='text-xs text-muted-foreground'>
-                            与参考答案一致
-                          </div>
-                        )}
-                      </div>
-                      <span
-                        className={cn(
-                          'shrink-0 rounded px-1.5 py-0.5 text-[11px]',
-                          autoEscalated
-                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-200'
-                            : changed
-                              ? 'bg-primary/10 text-primary'
-                              : 'bg-muted text-muted-foreground'
-                        )}
-                      >
-                        {statusTag}
-                      </span>
-                    </div>
-
-                    {a.review_flags && a.review_flags.length > 0 && (
-                      <div className='space-y-1'>
-                        {a.review_flags.map((flag) => (
-                          <div
-                            key={flag}
-                            className='flex items-start gap-1.5 rounded bg-amber-500/10 px-2 py-1 text-[11px] leading-snug text-amber-900 dark:text-amber-200'
-                          >
-                            <ShieldAlert className='mt-0.5 size-3 shrink-0' />
-                            <span>{flag}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {a.llm_review && <LlmOpinion review={a.llm_review} />}
-
-                    {readOnly ? (
-                      <p className='text-xs'>最终判定：{verdictText(value)}</p>
-                    ) : (
-                      <div className='grid grid-cols-3 gap-1'>
-                        {options.map(({ value: v, label, icon: Icon, on }) => (
-                          <button
-                            key={label}
-                            type='button'
-                            aria-pressed={value === v}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              onSetVerdict(qi, ai, v)
-                            }}
-                            className={cn(
-                              'flex h-7 items-center justify-center gap-1 rounded-md border text-xs transition-colors',
-                              value === v
-                                ? on
-                                : 'text-muted-foreground hover:bg-accent'
-                            )}
-                          >
-                            <Icon className='size-3.5' />
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {!a.box.length ? (
-                      <p className='text-xs text-amber-600'>
-                        云端未返回位置，卷面上不画勾叉
-                      </p>
-                    ) : mark.hidden && !readOnly ? (
-                      <button
-                        type='button'
-                        className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground'
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onSetMark(qi, ai, { ...mark, hidden: false })
-                        }}
-                      >
-                        <Eye className='size-3.5' /> 卷面标记已隐藏，点此显示
-                      </button>
-                    ) : null}
-
-                    {selectedAnswer === key && a.analysis && (
-                      <p className='rounded bg-muted/60 p-2 text-xs leading-relaxed text-muted-foreground'>
-                        <RichText text={a.analysis} />
-                      </p>
-                    )}
+                    <AnswerReviewCard
+                      answer={a}
+                      value={verdictOf(qi, ai)}
+                      readOnly={readOnly}
+                      comment={commentOf(qi, ai)}
+                      confirmed={isConfirmed(qi, ai)}
+                      essayEngine={profile?.engine === 'essay_mark'}
+                      selected={selectedAnswer === key}
+                      showAnalysis={selectedAnswer === key}
+                      onSelect={() => onSelect(key)}
+                      onSetVerdict={(v) => onSetVerdict(qi, ai, v)}
+                      onSetComment={(text) => onSetComment(qi, ai, text)}
+                      onConfirm={() => onConfirm(qi, ai)}
+                      onAdoptLlm={() => onAdoptLlm(qi, ai)}
+                    >
+                      {!a.box.length ? (
+                        <p className='text-xs text-amber-600'>
+                          云端未返回位置，卷面上不画勾叉
+                        </p>
+                      ) : mark.hidden && !readOnly ? (
+                        <button
+                          type='button'
+                          className='flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground'
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            onSetMark(qi, ai, { ...mark, hidden: false })
+                          }}
+                        >
+                          <Eye className='size-3.5' /> 卷面标记已隐藏，点此显示
+                        </button>
+                      ) : null}
+                    </AnswerReviewCard>
                   </div>
                 )
               })}
