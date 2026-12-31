@@ -30,7 +30,10 @@ pnpm --dir web dev
 - **改判**：点卷面上的 AI 勾叉选中，按 1/2/3 判对/错/待定，双击循环切换；右侧面板逐题改判。
 - **编辑**：撤销/重做（⌘Z / ⇧⌘Z）、⌘S 保存、Ctrl/⌘+滚轮缩放、选中笔迹后拖动或 Delete 删除。
 - **留痕**：原图不改动；老师笔迹以原图像素坐标存成独立图层；改判保留 AI 原判定 `ai_is_correct`；未保存修改自动存成本机草稿。
-- **导出**：按原图分辨率导出带批注的 PNG。
+- **导出**：按原图分辨率导出带批注的 PNG；批次页「更多」可重命名、补传作业页、删除批次；服务端可把整批留痕图打包成 ZIP（保持页序）或排成整班打印 PDF。
+- **学情报告**：批次页「学情报告」给出正确率、按错误人数排序的讲评清单（附典型错例截图）、知识点分布与订正建议，可下载单文件 HTML（公式已排版、截图内嵌）或 Markdown。报告只反映本次作业，不做长期推断。
+
+前端测试：`pnpm --dir web test`（需要 Playwright 的 Chromium；若本机已有其它版本的 headless shell，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向它）。
 
 本地后端测试依赖：`pip install -r requirements-dev.txt`；运行 `.venv/bin/python -m unittest discover -s tests`。
 
@@ -118,8 +121,9 @@ app/homework_marker.py
 - 只处理图片（PNG/JPG/BMP）；PDF 属于接口能力但本脚本未做多页展开
 - 跨页单题、多图批改（`ImageBase64List`）、辅助批改（`AssistMarkType` 0/1/2）未接，接口都已支持，见 `docs/试题批改Agent（提交任务）.md`
 - `Angle` 旋转矫正未应用到叠层（正拍照片不受影响）；少数绿框有 1-2 字宽的压边
-- LaTeX 转换覆盖常见符号（分式/根号/上下标/×÷等），复杂公式会保留原文
+- 离线 HTML 报告用 KaTeX 排版公式；Web 批改台同样用 KaTeX 渲染题干、作答与参考答案
 - 限频 10 张/分钟，脚本单张失败不中断，最后汇总退出码
+- 服务端整批 ZIP / PDF 导出依赖 Chromium（部署脚本会下载到 `/opt/teacher-work-browsers`）；缺失时仅导出不可用，页面右上角单页导出不受影响
 
 ## 真机验证记录（2026-10-24）
 

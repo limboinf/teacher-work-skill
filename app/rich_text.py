@@ -37,9 +37,17 @@ def _math_placeholder(content, options):
 def _markdown_parser():
     parser = MarkdownIt("commonmark", {"html": False, "breaks": True})
     parser.use(dollarmath_plugin, allow_labels=False, double_inline=True, renderer=_math_placeholder)
-    # 报告不自动加载识别文本里的远程图片。
-    parser.add_render_rule("image", lambda self, tokens, idx, options, env: escape(tokens[idx].content))
+    # 报告不自动加载识别文本里的远程图片；只放行服务端自己生成的位图截图（典型错例）。
+    parser.add_render_rule("image", _render_image)
     return parser
+
+
+def _render_image(self, tokens, idx, options, env):
+    token = tokens[idx]
+    src = str(token.attrGet("src") or "")
+    if src.startswith(("data:image/jpeg;base64,", "data:image/png;base64,")):
+        return f'<img src="{src}" alt="{escape(token.content)}">'
+    return escape(token.content)
 
 
 def markdown_html(text, *, normalize=True):

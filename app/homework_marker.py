@@ -821,11 +821,13 @@ function inkLayer(imgWrap, page) {
   return svg;
 }
 
-function placeInk(layer, dList, fill, qid, wire, aid = null) {
+function placeInk(layer, dList, fill, qid, wire, aid = null, offset = null) {
   const g = document.createElementNS(SVGNS, "g");
   g.setAttribute("class", "penmark");
   g.dataset.q = qid;
   if (aid !== null) g.dataset.answer = aid;
+  // 老师在卷面上拖动过勾叉：导出时沿用同样的偏移
+  if (offset && (offset[0] || offset[1])) g.setAttribute("transform", "translate(" + offset[0] + " " + offset[1] + ")");
   dList.forEach(d => {
     const p = document.createElementNS(SVGNS, "path");
     p.setAttribute("d", d);
@@ -840,6 +842,10 @@ function placeInk(layer, dList, fill, qid, wire, aid = null) {
 function addPenMarks(layer, a, page, card, qid, aid = null) {
   const r = rectPts(a.box);
   if (!r || !page.width || !page.height) return;
+  // 老师隐藏的标记不导出；拖动过的按保存的偏移摆放
+  const mark = a.mark || {};
+  if (mark.hidden) return;
+  const offset = (mark.dx || mark.dy) ? [mark.dx, mark.dy] : null;
   const W = page.width;
   const wire = (el) => el.addEventListener("click", () => {
     document.querySelectorAll(".q-card.flash").forEach(x => x.classList.remove("flash"));
@@ -857,7 +863,7 @@ function addPenMarks(layer, a, page, card, qid, aid = null) {
   if (a.is_correct === true) {
     const s = Math.min(Math.max(h * (1.15 + rnd() * 0.25), W * 0.03), W * 0.075);
     const vx = x + w * (0.55 + rnd() * 0.25), vy = y + h * (0.8 + rnd() * 0.15);
-    placeInk(layer, checkStroke(rnd, vx, vy, s, pen), fill, qid, wire, aid);
+    placeInk(layer, checkStroke(rnd, vx, vy, s, pen), fill, qid, wire, aid, offset);
     return;
   }
   const pad = Math.max(h * 0.18, W * 0.008);
@@ -868,9 +874,9 @@ function addPenMarks(layer, a, page, card, qid, aid = null) {
     let mx = cx + rx + s * 0.55;
     if (mx + s / 2 > W - 2) mx = cx - rx - s * 0.55;               // 右缘没空间放左侧
     placeInk(layer, circleStroke(rnd, cx, cy, rx, ry, pen)
-               .concat(crossStrokes(rnd, mx, cy - ry * 0.45, s, pen)), fill, qid, wire, aid);
+               .concat(crossStrokes(rnd, mx, cy - ry * 0.45, s, pen)), fill, qid, wire, aid, offset);
   } else {
-    placeInk(layer, circleStroke(rnd, cx, cy, rx, ry, pen), "#8a8f98", qid, wire, aid);
+    placeInk(layer, circleStroke(rnd, cx, cy, rx, ry, pen), "#8a8f98", qid, wire, aid, offset);
   }
 }
 

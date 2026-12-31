@@ -4,6 +4,7 @@ import io
 import re
 import zipfile
 from collections import Counter
+from pathlib import Path
 
 from .homework_marker import latex_to_text, render_report_html
 
@@ -109,4 +110,75 @@ def zip_marked_images(images):
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, data in images:
             archive.writestr(name, data)
+    return output.getvalue()
+
+
+# A4 @150dpi；留痕图等比缩放居中，页脚写文件名方便发回
+A4_PX = (1240, 1754)
+_FONT_CANDIDATES = (
+    "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Light.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc", "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+)
+
+
+def _cjk_font(size):
+    from PIL import ImageFont
+
+    for candidate in _FONT_CANDIDATES:
+        if Path(candidate).is_file():
+            try:
+                return ImageFont.truetype(candidate, size)
+            except OSError:
+                continue
+    return None
+
+
+def crop_image(image_bytes, box, *, max_size=480):
+    """按卷面坐标截取局部（典型错例、按题复核），长边缩到 max_size 以内，返回 JPEG。"""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(image_bytes)) as image:
+        image = image.convert("RGB")
+        width, height = image.size
+        x, y = max(0, int(box[0])), max(0, int(box[1]))
+        w, h = min(int(box[2]), width - x), min(int(box[3]), height - y)
+        if w <= 0 or h <= 0:
+            raise ValueError("截图区域超出图片")
+        crop = image.crop((x, y, x + w, y + h))
+    scale = min(1.0, max_size / max(crop.size))
+    if scale < 1.0:
+        crop = crop.resize((max(1, round(crop.width * scale)), max(1, round(crop.height * scale))))
+    output = io.BytesIO()
+    crop.save(output, format="JPEG", quality=86)
+    return output.getvalue()
+
+
+def pdf_from_images(images, *, title):
+    """多张留痕图按页序排成 A4 PDF，每页一张，等比缩放居中。"""
+    from PIL import Image, ImageDraw
+
+    if not images:
+        raise ValueError("没有可导出的已批改图片")
+    pages = []
+    font = _cjk_font(28)
+    margin = 60
+    for name, data in images:
+        with Image.open(io.BytesIO(data)) as source:
+            image = source.convert("RGB")
+        page = Image.new("RGB", A4_PX, "white")
+        available_w, available_h = A4_PX[0] - margin * 2, A4_PX[1] - margin * 2 - (70 if font else 0)
+        scale = min(available_w / image.width, available_h / image.height)
+        size = (max(1, round(image.width * scale)), max(1, round(image.height * scale)))
+        page.paste(image.resize(size, Image.LANCZOS), ((A4_PX[0] - size[0]) // 2, margin))
+        if font:
+            caption = Path(name).stem
+            draw = ImageDraw.Draw(page)
+            draw.text((margin, A4_PX[1] - margin + 10), caption, fill=(90, 90, 90), font=font)
+        pages.append(page)
+    output = io.BytesIO()
+    pages[0].save(output, format="PDF", title=title[:100], save_all=True,
+                  append_images=pages[1:], resolution=150.0)
     return output.getvalue()

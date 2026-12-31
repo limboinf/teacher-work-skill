@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   AlertTriangle,
   ArrowLeft,
+  BarChart3,
   CheckCircle2,
   Loader2,
   RotateCcw,
@@ -13,7 +13,6 @@ import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { useSidebar } from '@/components/ui/sidebar'
 import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
@@ -28,8 +27,10 @@ import {
   inProgress,
   pageStatusLabel,
 } from './api'
+import { BatchMenu } from './batch-menu'
 import { PaperEditor } from './editor/paper-editor'
 import { GradingProgress } from './progress'
+import { useFocusMode } from './use-focus-mode'
 
 export function GradingBatch({
   batchId,
@@ -91,6 +92,18 @@ export function GradingBatch({
           </span>
         )}
         <div className='ms-auto flex items-center gap-2'>
+          {batch && batch.done > 0 && (
+            <Button size='sm' variant='outline' asChild>
+              <Link
+                to='/grading/$batchId/report'
+                params={{ batchId }}
+                title='高频错题、知识点分布与讲评清单'
+              >
+                <BarChart3 /> 学情报告
+              </Link>
+            </Button>
+          )}
+          {batch && !readOnly && <BatchMenu batch={batch} />}
           <ThemeSwitch />
           <ConfigDrawer />
           <ProfileDropdown />
@@ -142,18 +155,6 @@ export function GradingBatch({
       </Main>
     </>
   )
-}
-
-// 批改时把卷面让到最大：进入时收起主导航，离开时恢复原状（左上角按钮仍可随时展开）
-function useFocusMode() {
-  const { open, setOpen } = useSidebar()
-  const initial = useRef(open)
-  useEffect(() => {
-    const wasOpen = initial.current
-    setOpen(false)
-    return () => setOpen(wasOpen)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 }
 
 function PageThumb({

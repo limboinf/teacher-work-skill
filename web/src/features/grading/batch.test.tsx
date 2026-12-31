@@ -80,20 +80,18 @@ const showBatch = () =>
 
 beforeEach(() => {
   vi.restoreAllMocks()
-  useAuthStore
-    .getState()
-    .auth.setSession({
-      user: {
-        id: 'admin1',
-        username: 'admin',
-        display_name: '管理员',
-        role: 'school_admin',
-        school_id: 's1',
-        school_name: '学校',
-        must_change_password: false,
-      },
-      csrf_token: 'csrf',
-    })
+  useAuthStore.getState().auth.setSession({
+    user: {
+      id: 'admin1',
+      username: 'admin',
+      display_name: '管理员',
+      role: 'school_admin',
+      school_id: 's1',
+      school_name: '学校',
+      must_change_password: false,
+    },
+    csrf_token: 'csrf',
+  })
 })
 
 describe('school administrator grading detail permissions', () => {
@@ -127,9 +125,58 @@ describe('school administrator grading detail permissions', () => {
   it("passes read-only mode into the result editor for another teacher's completed work", async () => {
     vi.spyOn(gradingApi, 'getBatch').mockResolvedValue({
       ...batch,
+      done: 1,
       pages: [{ ...batch.pages[0], status: 'done' }],
     })
     const screen = await showBatch()
     await expect.element(screen.getByText('只读详情')).toBeInTheDocument()
+    // 只读查看者可以看报告，但不能重命名、补传或删除
+    await expect.element(screen.getByText('学情报告')).toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('button', { name: '批次操作' }))
+      .not.toBeInTheDocument()
+  })
+
+  it('lets the owner rename the batch from the header menu', async () => {
+    vi.spyOn(gradingApi, 'getBatch').mockResolvedValue({
+      ...batch,
+      owner_user_id: 'admin1',
+      can_edit: true,
+      done: 1,
+      pages: [{ ...batch.pages[0], status: 'done' }],
+    })
+    const rename = vi
+      .spyOn(gradingApi, 'renameBatch')
+      .mockResolvedValue({ id: 'b1', title: '第五周作业' })
+    const screen = await showBatch()
+    await userEvent.click(screen.getByRole('button', { name: '批次操作' }))
+    await userEvent.click(screen.getByText('重命名批次'))
+    const input = screen.getByLabelText('批次名称')
+    await expect.element(input).toHaveValue('本校作业')
+    await userEvent.fill(input, '  第五周作业  ')
+    await userEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(rename).toHaveBeenCalledWith('b1', '第五周作业')
+    await expect.element(screen.getByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('appends uploaded pages to the batch from the owner menu', async () => {
+    vi.spyOn(gradingApi, 'getBatch').mockResolvedValue({
+      ...batch,
+      owner_user_id: 'admin1',
+      can_edit: true,
+      done: 1,
+      pages: [{ ...batch.pages[0], status: 'done' }],
+    })
+    const addPages = vi
+      .spyOn(gradingApi, 'addPages')
+      .mockResolvedValue({ ids: ['p2'], running: true })
+    const screen = await showBatch()
+    await userEvent.upload(screen.getByLabelText('补传作业页'), [
+      new File(['x'], '补传.png', { type: 'image/png' }),
+      new File(['y'], '说明.txt', { type: 'text/plain' }),
+    ])
+    expect(addPages).toHaveBeenCalledTimes(1)
+    expect(addPages.mock.calls[0][0]).toBe('b1')
+    expect(addPages.mock.calls[0][1].map((f) => f.name)).toEqual(['补传.png'])
   })
 })

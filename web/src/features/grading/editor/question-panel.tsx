@@ -34,6 +34,8 @@ import {
   type ReviewSummary,
 } from '../api'
 import { EssayReviewCard } from './essay-review-card'
+import { plainText } from './math-text'
+import { RichText } from './rich-text'
 import { verdictKey } from './use-editor-state'
 
 type QuestionPanelProps = {
@@ -56,48 +58,10 @@ type QuestionPanelProps = {
 const GRADE_GROUPS = (['primary_low', 'primary_high', 'middle'] as const).map(
   (stage) => ({
     stage,
-    label:
-      FALLBACK_GRADES.find((g) => g.stage === stage)?.stage_label ?? stage,
+    label: FALLBACK_GRADES.find((g) => g.stage === stage)?.stage_label ?? stage,
     items: FALLBACK_GRADES.filter((g) => g.stage === stage),
   })
 )
-
-// 把云端返回的 LaTeX 片段转成易读文本，面板里够用
-const LATEX_SYMBOLS: Record<string, string> = {
-  angle: '∠',
-  triangle: '△',
-  circ: '°',
-  degree: '°',
-  times: '×',
-  div: '÷',
-  cdot: '·',
-  pm: '±',
-  perp: '⊥',
-  parallel: '∥',
-  cong: '≅',
-  sim: '∽',
-  le: '≤',
-  leq: '≤',
-  ge: '≥',
-  geq: '≥',
-  ne: '≠',
-  neq: '≠',
-  pi: 'π',
-  because: '∵',
-  therefore: '∴',
-  left: '',
-  right: '',
-}
-
-const plain = (text: string) =>
-  text
-    .replace(/\\[dt]?frac\{([^}]*)\}\{([^}]*)\}/g, '$1/$2')
-    .replace(/\\sqrt\{([^}]*)\}/g, '√($1)')
-    .replace(/\^\{?\\circ\}?/g, '°')
-    .replace(/\\([a-zA-Z]+)/g, (m, name: string) => LATEX_SYMBOLS[name] ?? m)
-    .replace(/\^\{?2\}?/g, '²')
-    .replace(/\^\{?3\}?/g, '³')
-    .replace(/[$\\{}]/g, '')
 
 const llmVerdictText = (review: LlmReview) =>
   review.verdict === true ? '对' : review.verdict === false ? '错' : '无法确认'
@@ -125,19 +89,28 @@ function LlmOpinion({ review }: { review: LlmReview }) {
         {review.confidence === 'low' && '（低置信）'}
       </div>
       {review.student_answer && (
-        <div>读到作答：{plain(review.student_answer)}</div>
+        <div>
+          读到作答：
+          <RichText text={review.student_answer} />
+        </div>
       )}
       {review.reference_answer && (
-        <div>LLM 参考答案：{plain(review.reference_answer)}</div>
+        <div>
+          LLM 参考答案：
+          <RichText text={review.reference_answer} />
+        </div>
       )}
       {review.reason && (
-        <div className='text-muted-foreground'>{plain(review.reason)}</div>
+        <div className='text-muted-foreground'>
+          <RichText text={review.reason} />
+        </div>
       )}
     </div>
   )
 }
 
-const normalize = (text: string) => plain(text).replace(/[\s.。,，;；]/g, '')
+const normalize = (text: string) =>
+  plainText(text).replace(/[\s.。,，;；]/g, '')
 
 const verdictText = (v: boolean | null) =>
   v === true ? '对' : v === false ? '错' : '待定'
@@ -390,7 +363,7 @@ export function QuestionPanel({
                 <span className='text-xs text-muted-foreground'>{q.type}</span>
               </div>
               <p className='line-clamp-2 text-xs text-muted-foreground'>
-                {plain(q.title)}
+                <RichText text={q.title} />
               </p>
 
               {visibleAnswers.map(({ answer: a, ai }) => {
@@ -436,16 +409,18 @@ export function QuestionPanel({
                     <div className='flex items-start justify-between gap-2'>
                       <div className='min-w-0 space-y-0.5'>
                         <div className='font-medium break-all'>
-                          {a.handwriting
-                            ? plain(a.handwriting)
-                            : '（未识别出作答）'}
+                          {a.handwriting ? (
+                            <RichText text={a.handwriting} />
+                          ) : (
+                            '（未识别出作答）'
+                          )}
                         </div>
                         {a.right_answer && !matches && (
                           <div className='text-xs break-all text-muted-foreground'>
                             {profile?.engine === 'essay_mark'
                               ? '建议修改：'
                               : '参考答案：'}
-                            {plain(a.right_answer)}
+                            <RichText text={a.right_answer} />
                           </div>
                         )}
                         {matches && (
@@ -530,7 +505,7 @@ export function QuestionPanel({
 
                     {selectedAnswer === key && a.analysis && (
                       <p className='rounded bg-muted/60 p-2 text-xs leading-relaxed text-muted-foreground'>
-                        {plain(a.analysis)}
+                        <RichText text={a.analysis} />
                       </p>
                     )}
                   </div>

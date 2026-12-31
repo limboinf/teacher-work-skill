@@ -7,6 +7,10 @@ from html import escape
 from .rich_text import markdown_html, math_assets, math_markdown
 
 
+SCHEMA_VERSION = 1
+# 讲评清单最多列出多少道题、每题附几个典型错例截图
+CHECKLIST_QUESTIONS = 8
+CHECKLIST_EXAMPLES = 3
 SCOPE = "仅反映本次作业，不代表长期掌握能力；知识点标签、识别文本和解析由 AI 提供，需由老师复核。"
 
 
@@ -24,6 +28,36 @@ def _labels(question):
         labels = [labels]
     return list(dict.fromkeys(_text(label).strip() for label in _items(labels)
                               if isinstance(label, str) and label.strip()))
+
+
+def _rect(points):
+    """四点框 → (x, y, w, h)；缺坐标或退化成线时返回 None。"""
+    if not isinstance(points, (list, tuple)) or len(points) < 3:
+        return None
+    try:
+        xs = [float(point[0]) for point in points]
+        ys = [float(point[1]) for point in points]
+    except (TypeError, ValueError, IndexError):
+        return None
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    if x1 - x0 < 1 or y1 - y0 < 1:
+        return None
+    return x0, y0, x1 - x0, y1 - y0
+
+
+def crop_box(points, width, height, *, scale=2.2, min_w=160, min_h=120):
+    """典型错例截图区域：以作答框为中心向外扩，带一点上下文，且不出页。"""
+    rect = _rect(points)
+    width, height = float(width or 0), float(height or 0)
+    if rect is None or width <= 0 or height <= 0:
+        return None
+    x, y, w, h = rect
+    box_w, box_h = max(w * scale, min_w), max(h * scale, min_h)
+    cx, cy = x + w / 2, y + h / 2
+    left = min(max(cx - box_w / 2, 0), max(width - box_w, 0))
+    top = min(max(cy - box_h / 2, 0), max(height - box_h, 0))
+    box_w, box_h = min(box_w, width), min(box_h, height)
+    return {"x": round(left), "y": round(top), "w": round(box_w), "h": round(box_h)}
 
 
 def _verdict(answer):
@@ -70,7 +104,7 @@ def build_learning_report(result, batch=None):
     totals = dict.fromkeys(("pages", "questions", "answers", "correct", "wrong", "unknown", "reviewed"), 0)
     totals["pages"] = len(pages)
     points, wrong, unknown, comments = {}, [], [], []
-    untagged, empty_questions = [], []
+    untagged, empty_questions, rows = [], [], []
     for page_number, page in enumerate(pages, 1):
         if page.get("error") or page.get("status") in {"FAIL", "failed"}:
             continue
@@ -80,6 +114,13 @@ def build_learning_report(result, batch=None):
             labels = _labels(question)
             answers = _items(question.get("answers"))
             states = []
+            row = {"reference": question_ref, "page_number": page_number,
+                   "page_id": _text(page.get("page_id")), "image_name": _text(page.get("image_name")),
+                   "index": _text(question.get("index") or question_number), "type": _text(question.get("type")),
+                   "title": _text(question.get("title")), "right_answer": _text(question.get("right_answer")),
+                   "knowledge_points": labels, "correct": 0, "wrong": 0, "unknown": 0, "total": 0,
+                   "wrong_examples": []}
+            rows.append(row)
             if not labels:
                 untagged.append(question_ref)
             if not answers:
@@ -89,6 +130,8 @@ def build_learning_report(result, batch=None):
                 states.append(state)
                 totals["answers"] += 1
                 totals[state] += 1
+                row[state] += 1
+                row["total"] += 1
                 reviewed = answer.get("reviewed") is True
                 totals["reviewed"] += reviewed
                 evidence = {
@@ -103,6 +146,12 @@ def build_learning_report(result, batch=None):
                 }
                 if state == "wrong":
                     wrong.append(evidence)
+                    if len(row["wrong_examples"]) < CHECKLIST_EXAMPLES:
+                        row["wrong_examples"].append({
+                            "answer_index": answer_number,
+                            "handwriting": evidence["handwriting"],
+                            "crop": crop_box(answer.get("box"), page.get("width"), page.get("height")),
+                        })
                 elif state == "unknown":
                     unknown.append(evidence)
                 if evidence["teacher_comment"]:
@@ -154,14 +203,46 @@ def build_learning_report(result, batch=None):
         recommendations.append("本次已判定作答未发现错答；结合题号抽查解题步骤和原卷，保留尚待复核项。")
     if not totals["questions"]:
         recommendations.append("当前没有可分析的题目；先完成批改并核对识别结果，再生成讲评内容。")
-    return {"totals": totals, "accuracy": accuracy, "summary": summary,
+    # 高频错题在前；同错误人数按卷面顺序，便于老师按题号讲评。
+    questions = sorted(rows, key=lambda row: (-row["wrong"], -row["unknown"], row["page_number"]))
+    return {"schema_version": SCHEMA_VERSION, "totals": totals, "accuracy": accuracy, "summary": summary,
             "knowledge_points": knowledge_points, "wrong_answers": wrong,
             "unknown_answers": unknown, "teacher_comments": comments,
             "untagged_questions": untagged, "recommendations": recommendations,
+            "questions": questions,
             "review": {"reviewed": totals["reviewed"],
                        "unreviewed": totals["answers"] - totals["reviewed"],
                        "empty_questions": empty_questions},
             "coverage": coverage, "scope": SCOPE}
+
+
+def review_checklist(report, max_questions=CHECKLIST_QUESTIONS):
+    """讲评清单：按错误人数排序的题目，每题附典型错例截图区域。"""
+    items = []
+    ranked = [row for row in report.get("questions", []) if row["wrong"]]
+    for rank, row in enumerate(ranked[:max_questions], 1):
+        item = {key: row[key] for key in ("reference", "page_number", "page_id", "image_name", "index",
+                                          "type", "title", "right_answer", "knowledge_points",
+                                          "correct", "wrong", "unknown", "total")}
+        item["rank"] = rank
+        item["examples"] = [dict(example, crop=example.get("crop"))
+                            for example in row["wrong_examples"][:CHECKLIST_EXAMPLES]]
+        items.append(item)
+    return items
+
+
+def essay_summary(result):
+    """作文批次没有逐题作答，按页汇总 AI 评分供老师核对。"""
+    essays = []
+    for page_number, page in enumerate(_items((result or {}).get("pages")), 1):
+        review = page.get("essay_review")
+        if not isinstance(review, dict):
+            continue
+        essays.append({"reference": f"第{page_number}页", "page_id": _text(page.get("page_id")),
+                       "image_name": _text(page.get("image_name")), "status": _text(review.get("status")),
+                       "total": review.get("total"), "full_score": review.get("full_score"),
+                       "level": _text(review.get("level")), "error": _text(review.get("error"))})
+    return essays
 
 
 _MATH = re.compile(r"(\$\$[\s\S]*?\$\$|(?<!\\)\$(?!\$)(?:\\.|[^$\n])+\$)")
@@ -191,15 +272,47 @@ def _evidence_markdown(items):
     return lines or ["暂无。", ""]
 
 
+def _checklist_markdown(items):
+    lines = []
+    for item in items:
+        title = _safe_source(item["title"]).replace("\n", " ") or "（无题干）"
+        points = "、".join(_safe_source(point) for point in item["knowledge_points"]) or "无标签"
+        lines.extend([f"### {item['rank']}. {item['reference']}（{item['image_name']}）", "",
+                      f"{title}", "",
+                      f"错误 {item['wrong']} / 作答 {item['total']}；知识点：{points}。", ""])
+        if item.get("right_answer"):
+            lines.extend(["参考答案（AI）：", "", _quote(item["right_answer"]), ""])
+        for example in item.get("examples", []):
+            label = f"典型错例 {example['answer_index']}：{_safe_source(example.get('handwriting')) or '（未识别）'}"
+            lines.append(f"- {label}")
+            if example.get("image"):
+                lines.append(f"\n  ![典型错例]({example['image']})\n")
+        lines.append("")
+    return lines or ["本次已判定作答未发现错答。", ""]
+
+
 def learning_report_markdown(report, title="本次作业学情报告"):
     """完整离线报告正文；外来文本不能注入报告标题、链接或图片。"""
     totals, coverage, review = report["totals"], report["coverage"], report["review"]
     lines = ["# " + _safe_source(title).replace("\n", " "), "", "## 本次概况", "",
              _safe_source(report["summary"]), "",
-             f"图片进度：共{coverage['total']}张；完成：{coverage['done']}张；失败：{coverage['failed']}张；未完成：{coverage['pending']}张。", "",
-             "## 讲评与订正建议", "", "先复核未判定与缺失项，再按错题知识点讲评、订正和复查。", ""]
+             f"图片进度：共{coverage['total']}张；完成：{coverage['done']}张；失败：{coverage['failed']}张；未完成：{coverage['pending']}张。", ""]
+    if report.get("essays"):
+        lines.extend(["## 作文评分汇总", "", "分数与等级为 AI 建议，以老师确认为准。", ""])
+        for essay in report["essays"]:
+            if essay.get("total") is not None and essay.get("full_score") is not None:
+                score = f"{essay['total']}/{essay['full_score']}"
+            else:
+                score = _safe_source(essay.get("level")) or "未评分"
+            lines.extend([f"- {_safe_source(essay['reference'])}（{_safe_source(essay['image_name'])}）："
+                          f"{score}"
+                          + (f"；{_safe_source(essay['error'])}" if essay.get("error") else ""), ""])
+    lines.extend(["## 讲评与订正建议", "", "先复核未判定与缺失项，再按错题知识点讲评、订正和复查。", ""])
     for index, recommendation in enumerate(report["recommendations"], 1):
         lines.extend([f"{index}. " + _safe_source(recommendation).replace("\n", " "), ""])
+    if report.get("review_checklist"):
+        lines.extend(["## 讲评清单", "", "按错误人数排序；错例截图取自学生卷面作答区域，识别文本由 AI 提供。", ""])
+        lines.extend(_checklist_markdown(report["review_checklist"]))
     lines.extend(["## 知识点本次表现", "", "按题统计，同题多份作答不重复；同题有错误记为错误，有未判定且无错误记为未判定。标签由 AI 提供。", ""])
     for point in report["knowledge_points"]:
         name = _safe_source(point["name"]).replace("\n", " ")

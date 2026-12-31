@@ -25,6 +25,7 @@ import { Route as AuthenticatedGradingIndexRouteImport } from './routes/_authent
 import { Route as AuthenticatedSettingsSecurityRouteImport } from './routes/_authenticated/settings/security'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
 import { Route as AuthenticatedGradingBatchIdRouteImport } from './routes/_authenticated/grading/$batchId'
+import { Route as AuthenticatedGradingBatchIdReportRouteImport } from './routes/_authenticated/grading/$batchId.report'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
@@ -111,6 +112,12 @@ const AuthenticatedGradingBatchIdRoute =
     path: '/grading/$batchId',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedGradingBatchIdReportRoute =
+  AuthenticatedGradingBatchIdReportRouteImport.update({
+    id: '/report',
+    path: '/report',
+    getParentRoute: () => AuthenticatedGradingBatchIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
@@ -123,11 +130,12 @@ export interface FileRoutesByFullPath {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/admin': typeof AuthenticatedAdminRoute
-  '/grading/$batchId': typeof AuthenticatedGradingBatchIdRoute
+  '/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/grading/': typeof AuthenticatedGradingIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/grading/$batchId/report': typeof AuthenticatedGradingBatchIdReportRoute
 }
 export interface FileRoutesByTo {
   '/change-password': typeof ChangePasswordRoute
@@ -139,11 +147,12 @@ export interface FileRoutesByTo {
   '/503': typeof errors503Route
   '/admin': typeof AuthenticatedAdminRoute
   '/': typeof AuthenticatedIndexRoute
-  '/grading/$batchId': typeof AuthenticatedGradingBatchIdRoute
+  '/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/grading': typeof AuthenticatedGradingIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
+  '/grading/$batchId/report': typeof AuthenticatedGradingBatchIdReportRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -158,11 +167,12 @@ export interface FileRoutesById {
   '/(errors)/503': typeof errors503Route
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
-  '/_authenticated/grading/$batchId': typeof AuthenticatedGradingBatchIdRoute
+  '/_authenticated/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/_authenticated/grading/': typeof AuthenticatedGradingIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
+  '/_authenticated/grading/$batchId/report': typeof AuthenticatedGradingBatchIdReportRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -182,6 +192,7 @@ export interface FileRouteTypes {
     | '/settings/security'
     | '/grading/'
     | '/settings/'
+    | '/grading/$batchId/report'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/change-password'
@@ -198,6 +209,7 @@ export interface FileRouteTypes {
     | '/settings/security'
     | '/grading'
     | '/settings'
+    | '/grading/$batchId/report'
   id:
     | '__root__'
     | '/_authenticated'
@@ -216,6 +228,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/security'
     | '/_authenticated/grading/'
     | '/_authenticated/settings/'
+    | '/_authenticated/grading/$batchId/report'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -343,6 +356,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedGradingBatchIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/grading/$batchId/report': {
+      id: '/_authenticated/grading/$batchId/report'
+      path: '/report'
+      fullPath: '/grading/$batchId/report'
+      preLoaderRoute: typeof AuthenticatedGradingBatchIdReportRouteImport
+      parentRoute: typeof AuthenticatedGradingBatchIdRoute
+    }
   }
 }
 
@@ -364,11 +384,26 @@ const AuthenticatedSettingsRouteRouteWithChildren =
     AuthenticatedSettingsRouteRouteChildren,
   )
 
+interface AuthenticatedGradingBatchIdRouteChildren {
+  AuthenticatedGradingBatchIdReportRoute: typeof AuthenticatedGradingBatchIdReportRoute
+}
+
+const AuthenticatedGradingBatchIdRouteChildren: AuthenticatedGradingBatchIdRouteChildren =
+  {
+    AuthenticatedGradingBatchIdReportRoute:
+      AuthenticatedGradingBatchIdReportRoute,
+  }
+
+const AuthenticatedGradingBatchIdRouteWithChildren =
+  AuthenticatedGradingBatchIdRoute._addFileChildren(
+    AuthenticatedGradingBatchIdRouteChildren,
+  )
+
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSettingsRouteRoute: typeof AuthenticatedSettingsRouteRouteWithChildren
   AuthenticatedAdminRoute: typeof AuthenticatedAdminRoute
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
-  AuthenticatedGradingBatchIdRoute: typeof AuthenticatedGradingBatchIdRoute
+  AuthenticatedGradingBatchIdRoute: typeof AuthenticatedGradingBatchIdRouteWithChildren
   AuthenticatedGradingIndexRoute: typeof AuthenticatedGradingIndexRoute
 }
 
@@ -376,7 +411,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSettingsRouteRoute: AuthenticatedSettingsRouteRouteWithChildren,
   AuthenticatedAdminRoute: AuthenticatedAdminRoute,
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
-  AuthenticatedGradingBatchIdRoute: AuthenticatedGradingBatchIdRoute,
+  AuthenticatedGradingBatchIdRoute:
+    AuthenticatedGradingBatchIdRouteWithChildren,
   AuthenticatedGradingIndexRoute: AuthenticatedGradingIndexRoute,
 }
 

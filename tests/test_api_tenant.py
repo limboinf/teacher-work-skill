@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -170,8 +171,110 @@ class TenantAPITests(unittest.TestCase):
         csrf = self.clients[0].headers.pop("X-CSRF-Token")
         try:
             self.assertEqual(self.clients[0].post(f"/api/batches/{self.batch}/start").status_code, 403)
+            self.assertEqual(self.clients[0].patch(f"/api/batches/{self.batch}", json={"title": "x"}).status_code, 403)
+            self.assertEqual(self.clients[0].delete(f"/api/batches/{self.batch}").status_code, 403)
         finally:
             self.clients[0].headers["X-CSRF-Token"] = csrf
+        self.assertEqual(self.clients[0].get(f"/api/batches/{self.batch}").status_code, 200)
+
+    def test_batch_management_is_owner_only(self):
+        owner, other, manager = self.clients[0], self.clients[1], self.manager_clients[0]
+        self.assertEqual(other.patch(f"/api/batches/{self.batch}", json={"title": "改名"}).status_code, 404)
+        self.assertEqual(manager.patch(f"/api/batches/{self.batch}", json={"title": "改名"}).status_code, 404)
+        self.assertEqual(owner.patch(f"/api/batches/{self.batch}", json={"title": "  "}).status_code, 400)
+        with patch.object(self.api.service, "enqueue") as enqueue:
+            image = io.BytesIO()
+            Image.new("RGB", (8, 8), "white").save(image, "PNG")
+            for client in (other, manager):
+                response = client.post(f"/api/batches/{self.batch}/pages",
+                                       files={"files": ("补传.png", image.getvalue(), "image/png")})
+                self.assertEqual(response.status_code, 404, response.text)
+            enqueue.assert_not_called()
+        response = owner.patch(f"/api/batches/{self.batch}", json={"title": "  第五周作业  "})
+        self.assertEqual(response.json(), {"id": self.batch, "title": "第五周作业"})
+        self.assertEqual(owner.get(f"/api/batches/{self.batch}").json()["title"], "第五周作业")
+        # 只读的学校管理员仍可下载报告与导出，但不能改
+        self.assertEqual(manager.get(f"/api/batches/{self.batch}/report").status_code, 200)
+        self.assertEqual(manager.delete(f"/api/batches/{self.batch}").status_code, 404)
+        self.assertEqual(owner.get(f"/api/batches/{self.batch}").status_code, 200)
+
+    def test_owner_can_append_pages_then_delete_batch(self):
+        owner = self.clients[0]
+        image = io.BytesIO()
+        Image.new("RGB", (8, 8), "white").save(image, "PNG")
+        # 独立批次：删除不能影响其它用例共享的夹具
+        with patch.object(self.api.service, "enqueue", return_value=False):
+            batch_id = owner.post("/api/batches", data={"subject": "math", "grade": "g7"},
+                                  files={"files": ("原始.png", image.getvalue(), "image/png")}).json()["id"]
+        with patch.object(self.api.service, "enqueue", return_value=False) as enqueue:
+            response = owner.post(f"/api/batches/{batch_id}/pages",
+                                  files=[("files", ("补传.png", image.getvalue(), "image/png")),
+                                         ("files", ("伪装.png", b"not an image", "image/png"))])
+            self.assertEqual(response.status_code, 400)
+            response = owner.post(f"/api/batches/{batch_id}/pages",
+                                  files={"files": ("补传.png", image.getvalue(), "image/png")})
+            self.assertEqual(response.status_code, 200, response.text)
+            enqueue.assert_called_once_with(batch_id)
+        pages = owner.get(f"/api/batches/{batch_id}").json()["pages"]
+        self.assertEqual([(p["name"], p["position"], p["status"]) for p in pages],
+                         [("原始.png", 0, "pending"), ("补传.png", 1, "pending")])
+        self.assertEqual(response.json()["ids"], [pages[1]["id"]])
+        response = owner.delete(f"/api/batches/{batch_id}")
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(owner.get(f"/api/batches/{batch_id}").status_code, 404)
+        self.assertNotIn(batch_id, [item["id"] for item in owner.get("/api/batches").json()])
+        self.assertEqual(self.manager_clients[0].get(f"/api/batches/{batch_id}/report").status_code, 404)
+
+    def test_report_and_crop_endpoints(self):
+        owner = self.clients[0]
+        report = owner.get(f"/api/batches/{self.batch}/report")
+        self.assertEqual(report.status_code, 200, report.text)
+        self.assertIn("schema_version", report.json())
+        self.assertEqual(report.json()["coverage"]["total"], 1)
+        self.assertEqual(owner.get(f"/api/batches/{self.batch}/report?format=xml").status_code, 400)
+        html = owner.get(f"/api/batches/{self.batch}/report?format=html")
+        self.assertEqual(html.status_code, 200)
+        self.assertIn("text/html", html.headers["content-type"])
+        self.assertIn("filename*=UTF-8''", html.headers["content-disposition"])
+        self.assertIn("学情报告", html.text)
+        markdown = owner.get(f"/api/batches/{self.batch}/report?format=markdown")
+        self.assertEqual(markdown.status_code, 200)
+        self.assertTrue(markdown.text.startswith("# "))
+        self.assertEqual(self.clients[1].get(f"/api/batches/{self.batch}/report").status_code, 404)
+        crop = owner.get(f"/api/pages/{self.page}/crop?x=0&y=0&w=4&h=4&max=64")
+        self.assertEqual(crop.status_code, 200)
+        self.assertEqual(crop.headers["content-type"], "image/jpeg")
+        self.assertEqual(crop.headers["cache-control"], "private, no-store")
+        # 越界部分被裁到页内；完全出页才报错
+        self.assertEqual(owner.get(f"/api/pages/{self.page}/crop?x=6&y=6&w=9&h=9").status_code, 200)
+        self.assertEqual(owner.get(f"/api/pages/{self.page}/crop?x=20&y=20&w=4&h=4").status_code, 400)
+        self.assertEqual(owner.get(f"/api/pages/{self.page}/crop?x=0&y=0&w=4&h=4&max=10").status_code, 422)
+        self.assertEqual(self.clients[1].get(f"/api/pages/{self.page}/crop?x=0&y=0&w=4&h=4").status_code, 404)
+
+    def test_zip_and_pdf_exports(self):
+        owner = self.clients[0]
+        image = io.BytesIO()
+        Image.new("RGB", (8, 8), "white").save(image, "PNG")
+        with patch.object(self.api, "export_marked_images", side_effect=ValueError("没有可导出的已批改图片")):
+            self.assertEqual(owner.get(f"/api/batches/{self.batch}/export/images.zip").status_code, 400)
+            self.assertEqual(owner.get(f"/api/batches/{self.batch}/export/print.pdf").status_code, 400)
+        with patch.object(self.api, "_marked_images", return_value=[("001_作业.png", image.getvalue())]) as render:
+            archive = owner.get(f"/api/batches/{self.batch}/export/images.zip")
+            self.assertEqual(archive.status_code, 200)
+            self.assertEqual(archive.headers["content-type"], "application/zip")
+            self.assertIn("filename*=UTF-8''", archive.headers["content-disposition"])
+            with zipfile.ZipFile(io.BytesIO(archive.content)) as zipped:
+                self.assertEqual(zipped.namelist(), ["001_作业.png"])
+            pdf = owner.get(f"/api/batches/{self.batch}/export/print.pdf")
+            self.assertEqual(pdf.status_code, 200)
+            self.assertEqual(pdf.headers["content-type"], "application/pdf")
+            self.assertTrue(pdf.content.startswith(b"%PDF"))
+            self.assertEqual(render.call_count, 2)
+            # 学校管理员对本校老师的批次只读，但可以导出
+            self.assertEqual(self.manager_clients[0].get(f"/api/batches/{self.batch}/export/images.zip").status_code, 200)
+            self.assertEqual(render.call_count, 3)
+        self.assertEqual(self.clients[1].get(f"/api/batches/{self.batch}/export/images.zip").status_code, 404)
+        self.assertEqual(self.manager_clients[1].get(f"/api/batches/{self.batch}/export/images.zip").status_code, 404)
 
 
 if __name__ == "__main__":

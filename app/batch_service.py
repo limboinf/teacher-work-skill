@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -33,9 +34,11 @@ from .grading_profiles import (
     reapply_post_rules,
     resolve_profile,
 )
+from .learning_report import build_learning_report, essay_summary, review_checklist
 from . import homework_marker as marker
 
 SUBMIT_INTERVAL = 6.2
+MAX_TITLE_LENGTH = 100
 # 云端任务彼此独立：按限流逐张提交，已提交的并行轮询，不必等上一张批完。
 MAX_PARALLEL_POLLS = 10
 # 预计耗时取同模式最近若干张的中位数；没有历史时用保守默认值。
@@ -684,8 +687,10 @@ class BatchService:
             return result["revision"]
 
     def combined_result(self, batch_id: str) -> dict:
+        """整批合并结果；每页带上 page_id，供报告截图与导出定位回作业页。"""
         batch = self.get_batch(batch_id)
-        results = []
+        merged = {"status": "DONE", "error": None, "pages": [],
+                  "stats": {key: 0 for key in _STATS}}
         for page in batch["pages"]:
             result = self.get_result(page["id"])
             if result is None:
@@ -694,8 +699,110 @@ class BatchService:
             elif page["status"] != "done" and not result.get("error"):
                 result = {"error": {"code": page["status"],
                                     "message": page["error"] or "本页批改失败"}}
-            results.append((page["name"], result))
-        return _recount(marker.merge_results(results))
+            if result.get("error"):
+                merged["pages"].append({"image_name": page["name"], "error": result["error"],
+                                        "page_id": page["id"], "status": page["status"]})
+                continue
+            outputs = result.get("pages") or []
+            for output in outputs:
+                merged["pages"].append({**output, "page_id": page["id"], "page_name": page["name"],
+                                        "essay_review": result.get("essay_review")})
+            for key in _STATS:
+                merged["stats"][key] += (result.get("stats") or {}).get(key, 0)
+        return _recount(merged)
+
+    def batch_report(self, batch_id: str) -> dict:
+        """单次作业学情报告：高频错题、知识点分布、讲评清单与典型错例截图区域。"""
+        batch = self.get_batch(batch_id)
+        combined = self.combined_result(batch_id)
+        report = build_learning_report(combined, batch)
+        report["review_checklist"] = review_checklist(report)
+        report["essays"] = essay_summary(combined) if batch.get("engine") == "essay_mark" else []
+        report["batch"] = {"id": batch_id, "title": batch["title"], "mode": batch["mode"],
+                           "subject_label": batch.get("subject_label"), "grade_label": batch.get("grade_label"),
+                           "task_type": batch.get("task_type"), "total": batch["total"], "done": batch["done"]}
+        return report
+
+    def page_image_bytes(self, page_id: str) -> bytes | None:
+        """原图字节：优先服务器文件，导入的历史结果回退到内嵌 data URL。"""
+        page = self.get_page(page_id)
+        if page.get("image_path") and Path(page["image_path"]).is_file():
+            return Path(page["image_path"]).read_bytes()
+        result = self.get_result(page_id) or {}
+        for output in result.get("pages", []):
+            header, _, data = (output.get("image_data_url") or "").partition(",")
+            if header.startswith("data:image/") and data:
+                try:
+                    return base64.b64decode(data)
+                except binascii.Error:
+                    break
+        return None
+
+    def rename_batch(self, batch_id: str, title, *, school_id: str, owner_user_id: str) -> str:
+        title = str(title or "").strip()
+        if not title:
+            raise ValueError("批次名称不能为空")
+        if len(title) > MAX_TITLE_LENGTH:
+            raise ValueError(f"批次名称不能超过 {MAX_TITLE_LENGTH} 个字")
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._owned_batch(db, batch_id, school_id, owner_user_id)
+            db.execute("UPDATE batches SET title=? WHERE id=?", (title, batch_id))
+        return title
+
+    def delete_batch(self, batch_id: str, *, school_id: str, owner_user_id: str) -> None:
+        """删除批次及其图片文件；执行中的批次不能删，避免线程写到已删目录。"""
+        with _REGISTRY_LOCK, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._owned_batch(db, batch_id, school_id, owner_user_id)
+            if self.is_running(batch_id):
+                raise ValueError("批次正在批改中，请等待完成后再删除")
+            db.execute("DELETE FROM pages WHERE batch_id=?", (batch_id,))
+            db.execute("DELETE FROM batch_queue WHERE batch_id=?", (batch_id,))
+            db.execute("DELETE FROM batches WHERE id=?", (batch_id,))
+        shutil.rmtree(self.root / "batches" / batch_id, ignore_errors=True)
+
+    def add_pages(self, batch_id: str, uploads: list[tuple[str, bytes]], *,
+                  school_id: str, owner_user_id: str) -> list[str]:
+        """向已有批次末尾补传作业页，返回新页 id；调用方负责重新入队。"""
+        if not uploads:
+            raise ValueError("请至少上传一张图片")
+        validated = [(name, data, _validate_image(data)) for name, data in uploads]
+        with _REGISTRY_LOCK, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._owned_batch(db, batch_id, school_id, owner_user_id)
+            if self.is_running(batch_id):
+                raise ValueError("批次正在批改中，请等待完成后再补传")
+            directory = self.root / "batches" / batch_id
+            directory.mkdir(parents=True, exist_ok=True)
+            position = db.execute("SELECT COALESCE(MAX(position),-1)+1 FROM pages WHERE batch_id=?",
+                                  (batch_id,)).fetchone()[0]
+            page_ids, written = [], []
+            try:
+                for name, data, (ext, width, height) in validated:
+                    page_id = uuid.uuid4().hex
+                    path = directory / f"{page_id}{ext}"
+                    path.write_bytes(data)
+                    written.append(path)
+                    db.execute("""INSERT INTO pages
+                        (id,batch_id,position,name,image_path,width,height,status)
+                        VALUES (?,?,?,?,?,?,?,'pending')""",
+                               (page_id, batch_id, position, Path(name.replace('\\', '/')).name,
+                                str(path), width, height))
+                    page_ids.append(page_id)
+                    position += 1
+            except Exception:
+                for path in written:
+                    path.unlink(missing_ok=True)
+                raise
+        return page_ids
+
+    def _owned_batch(self, db, batch_id: str, school_id: str, owner_user_id: str) -> sqlite3.Row:
+        row = db.execute("SELECT id FROM batches WHERE id=? AND school_id=? AND owner_user_id=?",
+                         (batch_id, school_id, owner_user_id)).fetchone()
+        if row is None:
+            raise ValueError("批次不存在")
+        return row
 
     def _wait_submit_slot(self):
         with self._db() as db:

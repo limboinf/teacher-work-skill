@@ -176,6 +176,110 @@ export type Batch = BatchSummary & {
   eta_seconds: number
 }
 
+// 单次作业学情报告（app/learning_report.py）；只反映本次作业，不做长期推断
+export type CropRect = { x: number; y: number; w: number; h: number }
+
+export type ReportExample = {
+  answer_index: number
+  handwriting: string
+  crop: CropRect | null
+  image?: string
+}
+
+export type ReportQuestion = {
+  reference: string
+  page_number: number
+  page_id: string
+  image_name: string
+  index: string
+  type: string
+  title: string
+  right_answer: string
+  knowledge_points: string[]
+  correct: number
+  wrong: number
+  unknown: number
+  total: number
+  wrong_examples: ReportExample[]
+}
+
+export type ChecklistItem = Omit<ReportQuestion, 'wrong_examples'> & {
+  rank: number
+  examples: ReportExample[]
+}
+
+export type ReportKnowledgePoint = {
+  name: string
+  questions: number
+  correct: number
+  wrong: number
+  unknown: number
+  references: string[]
+}
+
+export type ReportEvidence = {
+  reference: string
+  image_name: string
+  title: string
+  handwriting: string
+  right_answer: string
+  analysis: string
+  teacher_comment: string
+  reviewed: boolean
+  knowledge_points: string[]
+}
+
+export type EssaySummary = {
+  reference: string
+  page_id: string
+  image_name: string
+  status: string
+  total: number | null
+  full_score: number | null
+  level: string
+  error: string
+}
+
+export type LearningReport = {
+  schema_version: number
+  totals: Record<string, number>
+  accuracy: number | null
+  summary: string
+  knowledge_points: ReportKnowledgePoint[]
+  wrong_answers: ReportEvidence[]
+  unknown_answers: ReportEvidence[]
+  teacher_comments: { reference: string; teacher_comment: string }[]
+  untagged_questions: string[]
+  recommendations: string[]
+  questions: ReportQuestion[]
+  review: { reviewed: number; unreviewed: number; empty_questions: string[] }
+  coverage: {
+    total: number
+    done: number
+    failed: number
+    pending: number
+    pages: {
+      reference: string
+      image_name: string
+      status: string
+      error: string
+    }[]
+  }
+  scope: string
+  review_checklist: ChecklistItem[]
+  essays: EssaySummary[]
+  batch: {
+    id: string
+    title: string
+    mode: string
+    subject_label: string | null
+    grade_label: string | null
+    task_type: string | null
+    total: number
+    done: number
+  }
+}
+
 export type Point = [number, number]
 
 // 卷面上判定勾叉的摆放：相对默认位置的偏移与显隐，不影响对错
@@ -398,6 +502,38 @@ export const gradingApi = {
       `/api/pages/${pageId}/canvas`,
       json('PUT', body)
     ),
+  renameBatch: (batchId: string, title: string) =>
+    request<{ id: string; title: string }>(
+      `/api/batches/${batchId}`,
+      json('PATCH', { title })
+    ),
+  deleteBatch: (batchId: string) =>
+    request<void>(`/api/batches/${batchId}`, { method: 'DELETE' }),
+  addPages: (batchId: string, files: File[]) => {
+    const form = new FormData()
+    files.forEach((f) => form.append('files', f))
+    return request<{ ids: string[]; running: boolean }>(
+      `/api/batches/${batchId}/pages`,
+      { method: 'POST', body: form }
+    )
+  },
+  getReport: (batchId: string) =>
+    request<LearningReport>(`/api/batches/${batchId}/report`),
+  reportDownloadUrl: (batchId: string, format: 'html' | 'markdown') =>
+    `/api/batches/${batchId}/report?format=${format}`,
+  exportZipUrl: (batchId: string) =>
+    `/api/batches/${batchId}/export/images.zip`,
+  exportPdfUrl: (batchId: string) => `/api/batches/${batchId}/export/print.pdf`,
+  cropUrl: (pageId: string, crop: CropRect, max = 480) => {
+    const query = new URLSearchParams({
+      x: String(crop.x),
+      y: String(crop.y),
+      w: String(crop.w),
+      h: String(crop.h),
+      max: String(max),
+    })
+    return `/api/pages/${pageId}/crop?${query.toString()}`
+  },
 }
 
 export const inProgress = (status: PageStatus) =>

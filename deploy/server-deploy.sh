@@ -69,6 +69,14 @@ umask 022
 git checkout --detach "$revision"
 chmod -R u=rwX,go=rX app
 /opt/teacher-work-venv/bin/pip install -r requirements.txt
+# 整批留痕图导出用 Chromium 渲染。浏览器装到共享目录，服务账号无需 HOME 也能找到；
+# 安装失败只影响导出功能，不阻塞部署，但要在日志里明确提示。
+export PLAYWRIGHT_BROWSERS_PATH=/opt/teacher-work-browsers
+if ! /opt/teacher-work-venv/bin/python -m playwright install chromium; then
+  echo 'Chromium 下载失败：整批留痕图 ZIP / PDF 导出不可用，其它功能不受影响。' >&2
+  echo '如服务器缺少系统库，请以 root 执行：/opt/teacher-work-venv/bin/python -m playwright install-deps chromium' >&2
+fi
+chmod -R a+rX /opt/teacher-work-browsers 2>/dev/null || true
 install -d -m 755 /etc/systemd/system/teacher-work-api.service.d
 install -m 644 deploy/teacher-work-api.conf /etc/systemd/system/teacher-work-api.service.d/app-path.conf
 systemctl daemon-reload

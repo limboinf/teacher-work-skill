@@ -9,8 +9,9 @@ import base64
 import binascii
 import os
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
@@ -18,7 +19,9 @@ from .auth import AuthService, Identity, create_auth_router, get_current_identit
 from .batch_service import BatchService
 from .grading_profiles import list_grading_options
 from .homework_marker import load_dotenv
+from .learning_report import learning_report_html, learning_report_markdown
 from .llm_review import reviewer_from_env
+from .report_exports import crop_image, export_marked_images, pdf_from_images, safe_name, zip_marked_images
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -191,6 +194,117 @@ def start_batch(batch_id: str, identity: Identity = Depends(teacher_identity)):
     return {"running": service.enqueue(batch_id)}
 
 
+def _owned_error(error: ValueError) -> HTTPException:
+    message = str(error)
+    status = 409 if "正在批改" in message else 404 if "不存在" in message else 400
+    return HTTPException(status, message)
+
+
+class BatchRename(BaseModel):
+    title: str
+
+
+@app.patch("/api/batches/{batch_id}")
+def rename_batch(batch_id: str, body: BatchRename, identity: Identity = Depends(teacher_identity)):
+    try:
+        title = service.rename_batch(batch_id, body.title, school_id=identity.school_id,
+                                     owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise _owned_error(error) from None
+    return {"id": batch_id, "title": title}
+
+
+@app.delete("/api/batches/{batch_id}")
+def delete_batch(batch_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        service.delete_batch(batch_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise _owned_error(error) from None
+    return Response(status_code=204)
+
+
+@app.post("/api/batches/{batch_id}/pages")
+async def append_pages(batch_id: str, files: list[UploadFile] = File(...),
+                       identity: Identity = Depends(teacher_identity)):
+    uploads = [(f.filename or "image", await f.read()) for f in files]
+    try:
+        page_ids = service.add_pages(batch_id, uploads, school_id=identity.school_id,
+                                     owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise _owned_error(error) from None
+    return {"ids": page_ids, "running": service.enqueue(batch_id)}
+
+
+def _attachment(filename: str) -> str:
+    ascii_name = filename.encode("ascii", "ignore").decode().replace('"', "") or "download"
+    return f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
+
+
+def _embed_example_images(report: dict) -> dict:
+    """离线报告把典型错例截图内嵌为 data URL，单文件即可打开。"""
+    images: dict[str, bytes | None] = {}
+    for item in report.get("review_checklist", []):
+        for example in item.get("examples", []):
+            crop = example.get("crop")
+            if not crop:
+                continue
+            page_id = item.get("page_id")
+            if page_id not in images:
+                images[page_id] = service.page_image_bytes(page_id) if page_id else None
+            if not images[page_id]:
+                continue
+            try:
+                data = crop_image(images[page_id], (crop["x"], crop["y"], crop["w"], crop["h"]))
+            except ValueError:
+                continue
+            example["image"] = "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+    return report
+
+
+@app.get("/api/batches/{batch_id}/report")
+def batch_report(batch_id: str, format: str = "json", identity: Identity = Depends(teacher_identity)):
+    batch = _batch_or_404(batch_id, identity, read_only=True)
+    if format == "json":
+        return service.batch_report(batch_id)
+    if format not in {"html", "markdown"}:
+        raise HTTPException(400, "format 仅支持 json、html、markdown")
+    title = f"{batch['title']}·学情报告"
+    report = _embed_example_images(service.batch_report(batch_id))
+    if format == "html":
+        content, media_type, ext = learning_report_html(report, title), "text/html; charset=utf-8", "html"
+    else:
+        content, media_type, ext = learning_report_markdown(report, title), "text/markdown; charset=utf-8", "md"
+    return Response(content.encode("utf-8"), media_type=media_type,
+                    headers={"Content-Disposition": _attachment(f"{safe_name(title)}.{ext}")})
+
+
+def _marked_images(batch_id: str) -> list[tuple[str, bytes]]:
+    try:
+        return export_marked_images(service.combined_result(batch_id))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get("/api/batches/{batch_id}/export/images.zip")
+def export_batch_zip(batch_id: str, identity: Identity = Depends(teacher_identity)):
+    batch = _batch_or_404(batch_id, identity, read_only=True)
+    data = zip_marked_images(_marked_images(batch_id))
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": _attachment(f"{safe_name(batch['title'])}-留痕图.zip")})
+
+
+@app.get("/api/batches/{batch_id}/export/print.pdf")
+def export_batch_pdf(batch_id: str, identity: Identity = Depends(teacher_identity)):
+    batch = _batch_or_404(batch_id, identity, read_only=True)
+    try:
+        data = pdf_from_images(_marked_images(batch_id), title=batch["title"])
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": _attachment(f"{safe_name(batch['title'])}-整班打印.pdf"),
+                             "Cache-Control": "private, no-store"})
+
+
 class RetryRequest(BaseModel):
     allow_resubmit: bool = False
 
@@ -221,6 +335,22 @@ def page_image(page_id: str, identity: Identity = Depends(teacher_identity)):
             except binascii.Error:
                 break
     raise HTTPException(404, "原图不存在")
+
+
+@app.get("/api/pages/{page_id}/crop")
+def page_crop(page_id: str, x: float, y: float, w: float, h: float,
+              max_size: int = Query(480, alias="max", ge=64, le=1600),
+              identity: Identity = Depends(teacher_identity)):
+    """按卷面坐标截取局部图片（典型错例、按题复核）。"""
+    _page_or_404(page_id, identity, read_only=True)
+    data = service.page_image_bytes(page_id)
+    if not data:
+        raise HTTPException(404, "原图不存在")
+    try:
+        crop = crop_image(data, (x, y, w, h), max_size=max_size)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return Response(crop, media_type="image/jpeg", headers={"Cache-Control": "private, no-store"})
 
 
 @app.get("/api/pages/{page_id}/result")
