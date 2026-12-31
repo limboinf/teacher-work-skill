@@ -19,6 +19,7 @@
 
 import argparse
 import base64
+import io
 import json
 import os
 import re
@@ -443,7 +444,7 @@ def normalize_essay_result(describe_raw: dict, image_files: list, *,
         "image_data_url": image_data_url(image_b64) if image_b64 else "",
         "width": width,
         "height": height,
-        "angle": describe_raw.get("Angle", 0),
+        "angle": describe_raw.get("Angle", 0) or 0,
         "questions": questions,
     })
     return result
@@ -502,7 +503,8 @@ def normalize_result(describe_raw: dict, image_files: list) -> dict:
             "image_data_url": image_data_url(image_b64) if image_b64 else "",
             "width": width,
             "height": height,
-            "angle": describe_raw.get("Angle", 0),
+            # 旋转角按页返回（顶层的 Angle 恒为 0）；坐标仍在用户上传图的像素坐标系里
+            "angle": int(page.get("Angle") or describe_raw.get("Angle") or 0) % 360,
             "questions": questions,
         })
 
@@ -1150,6 +1152,67 @@ def write_combined(named_results: list, out_root: Path, label: str) -> Path:
     return out_dir
 
 
+def rotate_point(x, y, angle, width, height):
+    """把上传图坐标系里的点换到转正后的坐标系（逆时针旋转 angle 度，90 的倍数）。"""
+    if angle == 90:
+        return y, width - x
+    if angle == 180:
+        return width - x, height - y
+    if angle == 270:
+        return height - y, x
+    return x, y
+
+
+def _rotate_box(box, angle, width, height):
+    if not isinstance(box, list):
+        return box
+    rotated = []
+    for point in box:
+        if isinstance(point, (list, tuple)) and len(point) >= 2:
+            rotated.append(list(rotate_point(float(point[0]), float(point[1]), angle, width, height)))
+        else:
+            rotated.append(point)
+    return rotated
+
+
+def apply_orientation(result: dict, image_bytes: bytes):
+    """云端报了 90° 倍数的 Angle 时，把页面转正并把坐标换到转正后的坐标系。
+
+    坐标本身是相对上传图给出的，和转正无关；这里转正是为了让老师看到的卷面是正向的，
+    转正后 Width/Height 与坐标一一对应，导出和截图都用同一套。返回转正后的 PNG 字节或 None。
+    """
+    pages = (result or {}).get("pages") or []
+    if len(pages) != 1:
+        return None
+    page = pages[0]
+    angle = int(page.get("angle") or 0) % 360
+    if angle not in {90, 180, 270}:
+        return None
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(image_bytes)) as image:
+            image = image.convert("RGB")
+            width, height = image.size
+            upright = image.rotate(angle, expand=True, fillcolor=(255, 255, 255))
+    except Exception:
+        return None
+    new_width, new_height = upright.size
+    output = io.BytesIO()
+    upright.save(output, format="PNG")
+    page["source_angle"] = angle
+    page["angle"] = 0
+    page["width"], page["height"] = new_width, new_height
+    page["image_data_url"] = "data:image/png;base64," + base64.b64encode(output.getvalue()).decode()
+    for question in page.get("questions") or []:
+        if question.get("box") is not None:
+            question["box"] = _rotate_box(question["box"], angle, width, height)
+        for answer in question.get("answers") or []:
+            if answer.get("box") is not None:
+                answer["box"] = _rotate_box(answer["box"], angle, width, height)
+    return output.getvalue()
+
+
 def essay_score_text(result: dict) -> str | None:
     """卷面右上角的作文分数：老师确认的优先，其次 AI 建议；都没有则不写。"""
     for key in ("essay_review_teacher", "essay_review"):
@@ -1238,10 +1301,17 @@ def process_image(client, image_path: Path, args, out_root: Path):
                         stats[k] += 1
             result["stats"] = stats
 
+    # 歪拍/横拍：按云端 Angle 转正页面与坐标，另存 upright.png（原图不动）
+    upright = apply_orientation(result, image_path.read_bytes())
+    if upright:
+        print(f"  检测到旋转 {result['pages'][0].get('source_angle')}°，已转正并换算坐标")
+
     # 输出目录 reports/<stem>_<时间>/
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir = out_root / f"{image_path.stem}_{stamp}"
     out_dir.mkdir(parents=True, exist_ok=True)
+    if upright:
+        (out_dir / "upright.png").write_bytes(upright)
     (out_dir / "result.json").write_text(
         json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     (out_dir / "raw_describe.json").write_text(
@@ -1271,7 +1341,7 @@ def process_image(client, image_path: Path, args, out_root: Path):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="作业批改 CLI（腾讯云 OCR · 试题批改 Agent）")
-    parser.add_argument("images", nargs="*", help="作业图片路径（PNG/JPG，建议 600x800 以上）")
+    parser.add_argument("images", nargs="*", help="作业图片路径（PNG/JPG/BMP 或 PDF，建议 600x800 以上）")
     parser.add_argument("--out-dir", default="reports", help="报告输出目录（默认 ./reports）")
     parser.add_argument("--region", default="", help=f"地域（默认 {REGION_DEFAULT}）")
     parser.add_argument("--secret-id", default="", help="腾讯云 SecretId（默认读环境变量）")
@@ -1323,6 +1393,19 @@ def main(argv=None):
         path = Path(p)
         if not path.is_file() and not args.dry_run:
             parser.error(f"文件不存在: {p}")
+        if path.is_file() and path.read_bytes()[:5] == b"%PDF-":
+            # PDF 按页拆成 PNG，落到输出目录下的隐藏文件夹，页序即文件名序号
+            from .ingest import split_pdf
+            page_dir = out_root / ".pdf-pages" / path.stem
+            page_dir.mkdir(parents=True, exist_ok=True)
+            extracted = []
+            for page_name, page_bytes in split_pdf(path.read_bytes(), path.stem):
+                target = page_dir / page_name
+                target.write_bytes(page_bytes)
+                extracted.append(target)
+            print(f"PDF {path.name} 拆为 {len(extracted)} 页", file=sys.stderr)
+            paths.extend(extracted)
+            continue
         paths.append(path)
     if len(paths) > RATE_LIMIT_HINT:
         print(f"提示：接口限制 {RATE_LIMIT_HINT} 张/分钟，本次 {len(paths)} 张，"

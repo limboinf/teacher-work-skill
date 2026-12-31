@@ -8,7 +8,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
-import io
 import json
 from pathlib import Path
 import shutil
@@ -18,11 +17,11 @@ import threading
 import time
 from types import SimpleNamespace
 import uuid
-import warnings
 
 from PIL import Image
 
 from .annotations import validate_annotations
+from .ingest import normalize_uploads, validate_image
 from .grading_profiles import (
     GRADE_MAP,
     SUBJECT_MAP,
@@ -128,24 +127,9 @@ def _recount(result: dict) -> dict:
 
 
 def _validate_image(data: bytes) -> tuple[str, int, int]:
-    if not data:
-        raise ValueError("图片内容为空")
-    if 4 * ((len(data) + 2) // 3) > marker.MAX_BASE64_BYTES:
-        raise ValueError("图片经 Base64 编码后超过 10MB，请先压缩图片")
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(data)) as image:
-                fmt = image.format
-                if fmt not in {"PNG", "JPEG", "BMP"}:
-                    raise ValueError("仅支持真实的 PNG、JPEG 或 BMP 图片")
-                image.verify()
-            with Image.open(io.BytesIO(data)) as image:
-                image.load()
-                width, height = image.size
-    except Exception:
-        raise ValueError("图片损坏、格式不支持或像素过大，请更换图片") from None
-    return {"PNG": ".png", "JPEG": ".jpg", "BMP": ".bmp"}[fmt], width, height
+    """兼容旧调用：只校验单张图片，返回 (扩展名, 宽, 高)。完整预处理见 ingest.normalize_uploads。"""
+    ext, _, width, height = validate_image(data)
+    return ext, width, height
 
 
 class BatchService:
@@ -295,7 +279,9 @@ class BatchService:
             stored_task_type = "general"
             stored_engine = "question_mark"
             stored_full_score = None
-        validated = [(name, data, _validate_image(data)) for name, data in uploads]
+        # PDF 自动拆页、EXIF 方向烘进像素、伪装扩展名按真实格式落盘
+        validated = [(name, data, (ext, width, height))
+                     for name, data, ext, width, height in normalize_uploads(uploads)]
         batch_id = uuid.uuid4().hex
         directory = self.root / "batches" / batch_id
         directory.mkdir(parents=True)
@@ -316,7 +302,7 @@ class BatchService:
                     db.execute("""INSERT INTO pages
                         (id,batch_id,position,name,image_path,width,height,status)
                         VALUES (?,?,?,?,?,?,?,'pending')""",
-                               (page_id, batch_id, position, Path(name.replace('\\', '/')).name,
+                               (page_id, batch_id, position, name,
                                 str(path), width, height))
         except Exception:
             shutil.rmtree(directory)
@@ -851,7 +837,9 @@ class BatchService:
         """向已有批次末尾补传作业页，返回新页 id；调用方负责重新入队。"""
         if not uploads:
             raise ValueError("请至少上传一张图片")
-        validated = [(name, data, _validate_image(data)) for name, data in uploads]
+        # PDF 自动拆页、EXIF 方向烘进像素、伪装扩展名按真实格式落盘
+        validated = [(name, data, (ext, width, height))
+                     for name, data, ext, width, height in normalize_uploads(uploads)]
         with _REGISTRY_LOCK, self._db() as db:
             db.execute("BEGIN IMMEDIATE")
             self._owned_batch(db, batch_id, school_id, owner_user_id)
@@ -871,7 +859,7 @@ class BatchService:
                     db.execute("""INSERT INTO pages
                         (id,batch_id,position,name,image_path,width,height,status)
                         VALUES (?,?,?,?,?,?,?,'pending')""",
-                               (page_id, batch_id, position, Path(name.replace('\\', '/')).name,
+                               (page_id, batch_id, position, name,
                                 str(path), width, height))
                     page_ids.append(page_id)
                     position += 1
@@ -991,6 +979,22 @@ class BatchService:
                          "提交未能确认，是否已计费未知。请确认后明确重新提交。")
             return None
 
+    def _upright_page(self, page: dict, page_id: str, result: dict, image_data: bytes) -> None:
+        """按云端 Angle 转正页面：坐标、尺寸、内嵌图一起换到新坐标系，原图另存为 *.orig。"""
+        upright = marker.apply_orientation(result, image_data)
+        if not upright or not page.get("image_path"):
+            return
+        original = Path(page["image_path"])
+        backup = original.with_name(f"{original.stem}.orig{original.suffix}")
+        if original.is_file() and not backup.exists():
+            shutil.copy2(original, backup)
+        target = original.with_suffix(".png")
+        target.write_bytes(upright)
+        output = result["pages"][0]
+        page["image_path"] = str(target)
+        page["width"], page["height"] = output["width"], output["height"]
+        self._update(page_id, image_path=str(target), width=page["width"], height=page["height"])
+
     def _secondary_review(self, result: dict, profile: GradingProfile, page: dict,
                           essay_full_score: int | None) -> dict:
         """二次复核只是增强：出任何异常都保留云端结果，不能让已批完的页变成失败。"""
@@ -1036,6 +1040,9 @@ class BatchService:
                 output["height"] = output.get("height") or page["height"]
                 if image_data.startswith(b"BM"):
                     output["image_data_url"] = "data:image/bmp;base64," + image_files[0][1]
+            # 歪拍/横拍：云端报 90° 倍数 Angle 时把页面转正，坐标同步换算；原上传图另存备查
+            if raw.get("JobStatus") != "FAIL":
+                self._upright_page(page, page_id, result, image_data)
             failed = raw.get("JobStatus") == "FAIL"
             if failed:
                 result["error"] = {"code": "cloud_failure", "message": "云端批改失败，可查询原任务或检查图片。"}

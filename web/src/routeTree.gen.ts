@@ -24,6 +24,7 @@ import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authen
 import { Route as AuthenticatedGradingIndexRouteImport } from './routes/_authenticated/grading/index'
 import { Route as AuthenticatedSettingsSecurityRouteImport } from './routes/_authenticated/settings/security'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
+import { Route as AuthenticatedGradingCaptureRouteImport } from './routes/_authenticated/grading/capture'
 import { Route as AuthenticatedGradingBatchIdRouteImport } from './routes/_authenticated/grading/$batchId'
 import { Route as AuthenticatedGradingBatchIdReportRouteImport } from './routes/_authenticated/grading/$batchId.report'
 
@@ -106,6 +107,12 @@ const AuthenticatedSettingsAppearanceRoute =
     path: '/appearance',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
+const AuthenticatedGradingCaptureRoute =
+  AuthenticatedGradingCaptureRouteImport.update({
+    id: '/grading/capture',
+    path: '/grading/capture',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedGradingBatchIdRoute =
   AuthenticatedGradingBatchIdRouteImport.update({
     id: '/grading/$batchId',
@@ -131,6 +138,7 @@ export interface FileRoutesByFullPath {
   '/503': typeof errors503Route
   '/admin': typeof AuthenticatedAdminRoute
   '/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
+  '/grading/capture': typeof AuthenticatedGradingCaptureRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/grading/': typeof AuthenticatedGradingIndexRoute
@@ -148,6 +156,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AuthenticatedAdminRoute
   '/': typeof AuthenticatedIndexRoute
   '/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
+  '/grading/capture': typeof AuthenticatedGradingCaptureRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/grading': typeof AuthenticatedGradingIndexRoute
@@ -168,6 +177,7 @@ export interface FileRoutesById {
   '/_authenticated/admin': typeof AuthenticatedAdminRoute
   '/_authenticated/': typeof AuthenticatedIndexRoute
   '/_authenticated/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
+  '/_authenticated/grading/capture': typeof AuthenticatedGradingCaptureRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/_authenticated/grading/': typeof AuthenticatedGradingIndexRoute
@@ -188,6 +198,7 @@ export interface FileRouteTypes {
     | '/503'
     | '/admin'
     | '/grading/$batchId'
+    | '/grading/capture'
     | '/settings/appearance'
     | '/settings/security'
     | '/grading/'
@@ -205,6 +216,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/'
     | '/grading/$batchId'
+    | '/grading/capture'
     | '/settings/appearance'
     | '/settings/security'
     | '/grading'
@@ -224,6 +236,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin'
     | '/_authenticated/'
     | '/_authenticated/grading/$batchId'
+    | '/_authenticated/grading/capture'
     | '/_authenticated/settings/appearance'
     | '/_authenticated/settings/security'
     | '/_authenticated/grading/'
@@ -349,6 +362,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsAppearanceRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
+    '/_authenticated/grading/capture': {
+      id: '/_authenticated/grading/capture'
+      path: '/grading/capture'
+      fullPath: '/grading/capture'
+      preLoaderRoute: typeof AuthenticatedGradingCaptureRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/grading/$batchId': {
       id: '/_authenticated/grading/$batchId'
       path: '/grading/$batchId'
@@ -404,6 +424,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRoute: typeof AuthenticatedAdminRoute
   AuthenticatedIndexRoute: typeof AuthenticatedIndexRoute
   AuthenticatedGradingBatchIdRoute: typeof AuthenticatedGradingBatchIdRouteWithChildren
+  AuthenticatedGradingCaptureRoute: typeof AuthenticatedGradingCaptureRoute
   AuthenticatedGradingIndexRoute: typeof AuthenticatedGradingIndexRoute
 }
 
@@ -413,6 +434,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedIndexRoute: AuthenticatedIndexRoute,
   AuthenticatedGradingBatchIdRoute:
     AuthenticatedGradingBatchIdRouteWithChildren,
+  AuthenticatedGradingCaptureRoute: AuthenticatedGradingCaptureRoute,
   AuthenticatedGradingIndexRoute: AuthenticatedGradingIndexRoute,
 }
 

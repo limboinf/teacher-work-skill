@@ -1,7 +1,15 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ImagePlus, Loader2, ShieldAlert, Sparkles, X } from 'lucide-react'
+import {
+  Camera,
+  FileText,
+  ImagePlus,
+  Loader2,
+  ShieldAlert,
+  Sparkles,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { identityKey, useAuthStore } from '@/stores/auth-store'
 import { cn } from '@/lib/utils'
@@ -38,9 +46,16 @@ import {
   canEditBatch,
   gradingApi,
   gradingKey,
+  isUploadAccepted,
+  UNSUPPORTED_HINT,
+  UPLOAD_ACCEPT,
 } from './api'
+import {
+  describeIssues,
+  inspectImageFile,
+  type QualityIssue,
+} from './photo-quality'
 
-const ACCEPT = ['image/jpeg', 'image/png', 'image/bmp']
 const ALL_VALUE = '__all__'
 
 type SavedPref = {
@@ -48,6 +63,8 @@ type SavedPref = {
   grade?: GradeId
   taskType?: TaskTypeId
 }
+
+type UploadItem = { id: string; file: File; issues: QualityIssue[] }
 
 const prefStorageKey = (idKey: string) => `grading-profile-pref:${idKey}`
 
@@ -75,7 +92,8 @@ export function Grading() {
   const idKey = identityKey(user)
   const [savedPref] = useState<SavedPref>(() => readSavedPref(idKey))
 
-  const [files, setFiles] = useState<File[]>([])
+  const [items, setItems] = useState<UploadItem[]>([])
+  const files = items.map((item) => item.file)
   const [title, setTitle] = useState('')
   const [subject, setSubject] = useState<SubjectId | ''>(
     savedPref.subject ?? ''
@@ -168,13 +186,31 @@ export function Grading() {
     onError: (e) => toast.error(e.message),
   })
 
-  const addFiles = (list: FileList | null) => {
-    const accepted = [...(list ?? [])].filter((f) => ACCEPT.includes(f.type))
-    if (list && accepted.length < list.length)
-      toast.warning('只支持 JPG、PNG、BMP 图片')
-    setFiles((prev) =>
-      [...prev, ...accepted].sort((a, b) => a.name.localeCompare(b.name, 'zh'))
+  // 图片先做质量检查（模糊/过暗/倾斜/缺角）；PDF 不检查，由服务端拆页
+  const addFiles = async (list: FileList | null) => {
+    const accepted = [...(list ?? [])].filter(isUploadAccepted)
+    if (list && accepted.length < list.length) toast.warning(UNSUPPORTED_HINT)
+    const checked: UploadItem[] = []
+    for (const file of accepted) {
+      const report =
+        file.type === 'application/pdf' ? null : await inspectImageFile(file)
+      checked.push({
+        id: crypto.randomUUID(),
+        file,
+        issues: report?.issues ?? [],
+      })
+    }
+    if (!checked.length) return
+    setItems((prev) =>
+      [...prev, ...checked].sort((a, b) =>
+        a.file.name.localeCompare(b.file.name, 'zh')
+      )
     )
+    const flagged = checked.filter((item) => item.issues.length)
+    if (flagged.length)
+      toast.warning(
+        `${flagged.length} 张照片质量欠佳（${describeIssues(flagged[0].issues)}），缩略图上已标出，建议重拍`
+      )
   }
 
   const handleSubjectChange = (next: SubjectId) => {
@@ -355,15 +391,17 @@ export function Grading() {
           >
             <ImagePlus className='size-8' />
             <span>
-              拖入作业照片，或点击选择（可多选，支持 JPG / PNG / BMP）
+              拖入作业照片或 PDF，或点击选择（可多选，支持 JPG / PNG / BMP /
+              PDF）
             </span>
             <span className='text-xs'>
-              每张图片单独批改并按文件名排序；云端限频，约 6 秒提交一张
+              每张图片单独批改并按文件名排序，PDF 自动拆成单页；云端限频，约 6
+              秒提交一张
             </span>
             <input
               type='file'
               multiple
-              accept={ACCEPT.join(',')}
+              accept={UPLOAD_ACCEPT.join(',')}
               className='hidden'
               onChange={(e) => {
                 addFiles(e.target.files)
@@ -372,29 +410,65 @@ export function Grading() {
             />
           </label>
 
-          {files.length > 0 && (
+          <div className='flex flex-wrap items-center gap-2 text-sm text-muted-foreground'>
+            <Button variant='outline' size='sm' asChild>
+              <Link to='/grading/capture'>
+                <Camera /> 手机拍照上传
+              </Link>
+            </Button>
+            <span>
+              在手机浏览器打开本页，点这里对着作业本连拍，拍完直接上传。
+            </span>
+          </div>
+
+          {items.length > 0 && (
             <div className='grid grid-cols-3 gap-2 sm:grid-cols-5 lg:grid-cols-8'>
-              {files.map((f, i) => (
-                <div
-                  key={`${f.name}-${i}`}
-                  className='group relative overflow-hidden rounded-md border'
-                >
-                  <img
-                    src={URL.createObjectURL(f)}
-                    alt={f.name}
-                    className='aspect-[3/4] w-full object-cover'
-                  />
-                  <div className='truncate px-1.5 py-1 text-xs'>{f.name}</div>
-                  <button
-                    type='button'
-                    aria-label='移除'
-                    onClick={() => setFiles(files.filter((_, j) => j !== i))}
-                    className='absolute end-1 top-1 rounded-full bg-background/90 p-0.5 opacity-0 shadow group-hover:opacity-100'
+              {items.map((item) => {
+                const isPdf = item.file.type === 'application/pdf'
+                return (
+                  <div
+                    key={item.id}
+                    className='group relative overflow-hidden rounded-md border'
                   >
-                    <X className='size-3.5' />
-                  </button>
-                </div>
-              ))}
+                    {isPdf ? (
+                      <div className='flex aspect-[3/4] items-center justify-center bg-muted'>
+                        <FileText className='size-8 text-muted-foreground' />
+                      </div>
+                    ) : (
+                      <img
+                        src={URL.createObjectURL(item.file)}
+                        alt={item.file.name}
+                        className='aspect-[3/4] w-full object-cover'
+                      />
+                    )}
+                    <div className='truncate px-1.5 py-1 text-xs'>
+                      {item.file.name}
+                    </div>
+                    {item.issues.length > 0 && (
+                      <div
+                        title={describeIssues(item.issues)}
+                        className='absolute inset-x-0 bottom-6 bg-amber-500/90 px-1 py-0.5 text-[11px] text-amber-950'
+                      >
+                        <span className='block truncate'>
+                          {describeIssues(item.issues)}
+                        </span>
+                      </div>
+                    )}
+                    <button
+                      type='button'
+                      aria-label='移除'
+                      onClick={() =>
+                        setItems(
+                          items.filter((candidate) => candidate.id !== item.id)
+                        )
+                      }
+                      className='absolute end-1 top-1 rounded-full bg-background/90 p-0.5 opacity-0 shadow group-hover:opacity-100'
+                    >
+                      <X className='size-3.5' />
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           )}
 

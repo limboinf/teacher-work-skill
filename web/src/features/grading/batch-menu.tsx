@@ -28,9 +28,14 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { type Batch, gradingApi } from './api'
+import {
+  type Batch,
+  gradingApi,
+  isUploadAccepted,
+  UNSUPPORTED_HINT,
+  UPLOAD_ACCEPT,
+} from './api'
 
-const ACCEPT = ['image/jpeg', 'image/png', 'image/bmp']
 const MAX_TITLE = 100
 
 // 批次所有者的管理入口：重命名、补传作业页、删除
@@ -72,9 +77,8 @@ export function BatchMenu({ batch }: { batch: Batch }) {
   })
 
   const pickFiles = (list: FileList | null) => {
-    const accepted = [...(list ?? [])].filter((f) => ACCEPT.includes(f.type))
-    if (list && accepted.length < list.length)
-      toast.warning('只支持 JPG、PNG、BMP 图片')
+    const accepted = [...(list ?? [])].filter(isUploadAccepted)
+    if (list && accepted.length < list.length) toast.warning(UNSUPPORTED_HINT)
     if (accepted.length) upload.mutate(accepted)
   }
 
@@ -116,7 +120,7 @@ export function BatchMenu({ batch }: { batch: Batch }) {
         ref={fileInput}
         type='file'
         multiple
-        accept={ACCEPT.join(',')}
+        accept={UPLOAD_ACCEPT.join(',')}
         className='hidden'
         aria-label='补传作业页'
         onChange={(e) => {

@@ -5,6 +5,19 @@ export { ApiError } from '@/lib/api'
 
 // 批改后端（api.py / grading_profiles.py）的类型与请求；字段与持久化结构一一对应。
 
+export const UPLOAD_ACCEPT = [
+  'image/jpeg',
+  'image/png',
+  'image/bmp',
+  'application/pdf',
+]
+
+// 浏览器识别不出 PDF 的 MIME 时（部分安卓机型）按扩展名兜底
+export const isUploadAccepted = (file: File) =>
+  UPLOAD_ACCEPT.includes(file.type) || file.name.toLowerCase().endsWith('.pdf')
+
+export const UNSUPPORTED_HINT = '只支持 JPG、PNG、BMP 图片或 PDF'
+
 export type SubjectId = 'math' | 'chinese' | 'english'
 
 export type GradeId =

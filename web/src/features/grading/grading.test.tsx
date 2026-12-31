@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
 import { useAuthStore } from '@/stores/auth-store'
+import { Toaster } from '@/components/ui/sonner'
 import {
   FALLBACK_GRADES,
   FALLBACK_SUBJECTS,
@@ -17,8 +18,8 @@ const navigateMock = vi.fn()
 
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => navigateMock,
-  Link: ({ children }: { children: React.ReactNode }) => (
-    <span>{children}</span>
+  Link: ({ to, children }: { to: string; children: React.ReactNode }) => (
+    <a href={to}>{children}</a>
   ),
 }))
 
@@ -134,8 +135,11 @@ const mockBatches: BatchSummary[] = [
 const renderGrading = () =>
   render(
     <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
     >
+      <Toaster />
       <Grading />
     </QueryClientProvider>
   )
@@ -198,6 +202,7 @@ describe('Grading subject and grade targeting', () => {
       'input[type="file"]'
     ) as HTMLInputElement
     await userEvent.upload(input, file)
+    await expect.element(screen.getByText('essay.png')).toBeInTheDocument()
 
     await userEvent.click(
       screen.getByRole('button', { name: /开始批改 · 五年级语文/ })
@@ -217,9 +222,46 @@ describe('Grading subject and grade targeting', () => {
       to: '/grading/$batchId',
       params: { batchId: 'batch-essay-1' },
     })
-    expect(
-      localStorage.getItem('grading-profile-pref:s1:u1')
-    ).toContain('"subject":"chinese"')
+    expect(localStorage.getItem('grading-profile-pref:s1:u1')).toContain(
+      '"subject":"chinese"'
+    )
+  })
+
+  it('accepts PDF uploads and links to the mobile capture page', async () => {
+    const createSpy = vi
+      .spyOn(gradingApi, 'createBatch')
+      .mockResolvedValue({ id: 'batch-pdf-1' })
+    const screen = await renderGrading()
+
+    expect(screen.getByRole('link', { name: /手机拍照上传/ })).toHaveAttribute(
+      'href',
+      '/grading/capture'
+    )
+
+    const input = document.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement
+    await userEvent.upload(input, [
+      new File(['%PDF-1.4'], '作业.pdf', { type: 'application/pdf' }),
+      new File(['x'], '说明.txt', { type: 'text/plain' }),
+    ])
+    await expect.element(screen.getByText('作业.pdf')).toBeInTheDocument()
+    await expect
+      .element(screen.getByText('只支持 JPG、PNG、BMP 图片或 PDF'))
+      .toBeInTheDocument()
+    await expect.element(screen.getByText('说明.txt')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '数学' }))
+    await userEvent.click(screen.getByRole('combobox', { name: '年级 *' }))
+    await userEvent.click(screen.getByRole('option', { name: '一年级' }))
+    await userEvent.click(
+      screen.getByRole('button', { name: /开始批改 · 一年级数学/ })
+    )
+
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
+    expect(createSpy.mock.calls[0][0].files.map((f: File) => f.name)).toEqual([
+      '作业.pdf',
+    ])
   })
 
   it('filters history batches by subject and grade', async () => {

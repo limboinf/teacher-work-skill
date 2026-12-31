@@ -1,0 +1,3078 @@
+{
+ "ErrorCode": "",
+ "ErrorMessage": "",
+ "JobStatus": "DONE",
+ "Angle": 0,
+ "MarkInfos": [
+  {
+   "MarkItemTitle": "",
+   "AnswerInfos": [],
+   "MarkInfos": [
+    {
+     "MarkItemTitle": "8+7=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "15",
+       "IsCorrect": true,
+       "AnswerAnalysis": "8加7等于15，计算正确。",
+       "HandwriteInfoPositions": [
+        1071,
+        295,
+        1119,
+        295,
+        1119,
+        333,
+        1071,
+        333
+       ],
+       "RightAnswer": "15",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "0+11=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "",
+       "IsCorrect": false,
+       "AnswerAnalysis": "0加11等于11。",
+       "HandwriteInfoPositions": [
+        1010,
+        311,
+        1059,
+        311,
+        1059,
+        335,
+        1010,
+        335
+       ],
+       "RightAnswer": "11",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "7+3+5=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "15",
+       "IsCorrect": true,
+       "AnswerAnalysis": "7加3等于10，10加5等于15，计算正确。",
+       "HandwriteInfoPositions": [
+        961,
+        340,
+        1008,
+        340,
+        1008,
+        379,
+        961,
+        379
+       ],
+       "RightAnswer": "15",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "9+4=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "13",
+       "IsCorrect": true,
+       "AnswerAnalysis": "9加4等于13",
+       "HandwriteInfoPositions": [
+        1060,
+        572,
+        1123,
+        572,
+        1123,
+        603,
+        1060,
+        603
+       ],
+       "RightAnswer": "13",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "1+9=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "10",
+       "IsCorrect": true,
+       "AnswerAnalysis": "1加9等于10",
+       "HandwriteInfoPositions": [
+        1001,
+        565,
+        1059,
+        565,
+        1059,
+        587,
+        1001,
+        587
+       ],
+       "RightAnswer": "10",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "6+7-3=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "10",
+       "IsCorrect": true,
+       "AnswerAnalysis": "6加7等于13，13减3等于10",
+       "HandwriteInfoPositions": [
+        949,
+        614,
+        1001,
+        614,
+        1001,
+        635,
+        949,
+        635
+       ],
+       "RightAnswer": "10",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "9+5=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "14",
+       "IsCorrect": true,
+       "AnswerAnalysis": "9加5等于14，计算结果正确。",
+       "HandwriteInfoPositions": [
+        1062,
+        761,
+        1119,
+        761,
+        1119,
+        801,
+        1062,
+        801
+       ],
+       "RightAnswer": "14",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "5+2=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "7",
+       "IsCorrect": true,
+       "AnswerAnalysis": "5加2等于7，计算结果正确。",
+       "HandwriteInfoPositions": [
+        1012,
+        762,
+        1065,
+        762,
+        1065,
+        787,
+        1012,
+        787
+       ],
+       "RightAnswer": "7",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "9-6+6=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "9",
+       "IsCorrect": true,
+       "AnswerAnalysis": "先算9减6得3，再加6得9，计算结果正确。",
+       "HandwriteInfoPositions": [
+        947,
+        816,
+        994,
+        816,
+        994,
+        839,
+        947,
+        839
+       ],
+       "RightAnswer": "9",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "10-2=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "8",
+       "IsCorrect": true,
+       "AnswerAnalysis": "10减去2的计算结果为8，与学生手写答案一致。",
+       "HandwriteInfoPositions": [
+        1050,
+        991,
+        1118,
+        991,
+        1118,
+        1028,
+        1050,
+        1028
+       ],
+       "RightAnswer": "8",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "10+10=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "20",
+       "IsCorrect": true,
+       "AnswerAnalysis": "10加10的计算结果为20，与学生手写答案一致。",
+       "HandwriteInfoPositions": [
+        1010,
+        1002,
+        1057,
+        1002,
+        1057,
+        1054,
+        1010,
+        1054
+       ],
+       "RightAnswer": "20",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "16+3-6=",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "",
+       "IsCorrect": false,
+       "AnswerAnalysis": "先算16加3得19，再算19减6得13。",
+       "HandwriteInfoPositions": [
+        948,
+        1055,
+        1000,
+        1055,
+        1000,
+        1064,
+        948,
+        1064
+       ],
+       "RightAnswer": "13",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    }
+   ],
+   "QuestionPositions": [
+    940,
+    137,
+    1184,
+    137,
+    1184,
+    1079,
+    940,
+    1079
+   ],
+   "QuestionImagePositions": [],
+   "RightAnswer": "",
+   "Subject": "",
+   "QuestionType": ""
+  },
+  {
+   "MarkItemTitle": "1. 按顺序写数。",
+   "AnswerInfos": [],
+   "MarkInfos": [
+    {
+     "MarkItemTitle": "(1) 1，2，4，7，（），16。",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "14",
+       "IsCorrect": false,
+       "AnswerAnalysis": "该数列相邻两项的差依次为1、2、3，后续差值依次递增1，7与下一项的差为4，因此括号内为7+4=11。",
+       "HandwriteInfoPositions": [
+        738,
+        522,
+        802,
+        522,
+        802,
+        568,
+        738,
+        568
+       ],
+       "RightAnswer": "11",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "填空题"
+    },
+    {
+     "MarkItemTitle": "(2) 1，2，3，5，（），（）。",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "6",
+       "IsCorrect": false,
+       "AnswerAnalysis": "该数列从第三项起，每一项等于前两项之和，3+5=8，因此第一个括号内为8。",
+       "HandwriteInfoPositions": [
+        696,
+        526,
+        728,
+        526,
+        728,
+        554,
+        696,
+        554
+       ],
+       "RightAnswer": "8",
+       "KnowledgePoints": []
+      },
+      {
+       "HandwriteInfo": "7",
+       "IsCorrect": false,
+       "AnswerAnalysis": "第二个括号内为5与前一项8的和，即5+8=13。",
+       "HandwriteInfoPositions": [
+        686,
+        653,
+        742,
+        653,
+        742,
+        685,
+        686,
+        685
+       ],
+       "RightAnswer": "13",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "填空题"
+    },
+    {
+     "MarkItemTitle": "(3) 1，5，9，（），（）。",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "13",
+       "IsCorrect": true,
+       "AnswerAnalysis": "该数列是公差为4的等差数列，9+4=13，因此第一个括号内为13。",
+       "HandwriteInfoPositions": [
+        627,
+        480,
+        691,
+        480,
+        691,
+        526,
+        627,
+        526
+       ],
+       "RightAnswer": "13",
+       "KnowledgePoints": []
+      },
+      {
+       "HandwriteInfo": "17",
+       "IsCorrect": true,
+       "AnswerAnalysis": "第二个括号内为13+4=17。",
+       "HandwriteInfoPositions": [
+        624,
+        605,
+        686,
+        605,
+        686,
+        653,
+        624,
+        653
+       ],
+       "RightAnswer": "17",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "填空题"
+    }
+   ],
+   "QuestionPositions": [
+    624,
+    202,
+    860,
+    202,
+    860,
+    730,
+    624,
+    730
+   ],
+   "QuestionImagePositions": [],
+   "RightAnswer": "",
+   "Subject": "",
+   "QuestionType": ""
+  },
+  {
+   "MarkItemTitle": "2. 一个加数是8，另一个加数是9，和是（ ）。",
+   "AnswerInfos": [
+    {
+     "HandwriteInfo": "17",
+     "IsCorrect": true,
+     "AnswerAnalysis": "根据加法运算规则，将两个加数相加，8+9=17，因此和为17。",
+     "HandwriteInfoPositions": [
+      572,
+      795,
+      639,
+      795,
+      639,
+      847,
+      572,
+      847
+     ],
+     "RightAnswer": "17",
+     "KnowledgePoints": []
+    }
+   ],
+   "MarkInfos": [],
+   "QuestionPositions": [
+    567,
+    195,
+    644,
+    195,
+    644,
+    888,
+    567,
+    888
+   ],
+   "QuestionImagePositions": [],
+   "RightAnswer": "",
+   "Subject": "数学",
+   "QuestionType": "填空题"
+  },
+  {
+   "MarkItemTitle": "3. 一个数的十位上是1，个位上是2，这个数是（ ）。",
+   "AnswerInfos": [
+    {
+     "HandwriteInfo": "12",
+     "IsCorrect": true,
+     "AnswerAnalysis": "十位上是1代表1个十，个位上是2代表2个一，10+2=12，因此这个数是12。",
+     "HandwriteInfoPositions": [
+      508,
+      878,
+      573,
+      878,
+      573,
+      933,
+      508,
+      933
+     ],
+     "RightAnswer": "12",
+     "KnowledgePoints": []
+    }
+   ],
+   "MarkInfos": [],
+   "QuestionPositions": [
+    505,
+    195,
+    577,
+    195,
+    577,
+    984,
+    505,
+    984
+   ],
+   "QuestionImagePositions": [],
+   "RightAnswer": "",
+   "Subject": "数学",
+   "QuestionType": "填空题"
+  },
+  {
+   "MarkItemTitle": "4. 比17大又比20小的数是（ ）和（ ）。",
+   "AnswerInfos": [],
+   "MarkInfos": [
+    {
+     "MarkItemTitle": "4. 比17大又比20小的数是（ ）和（ ）。",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "18",
+       "IsCorrect": true,
+       "AnswerAnalysis": "比17大且比20小的整数为18、19，第一个空填写18，符合要求。",
+       "HandwriteInfoPositions": [
+        463,
+        625,
+        515,
+        625,
+        515,
+        679,
+        463,
+        679
+       ],
+       "RightAnswer": "18",
+       "KnowledgePoints": []
+      },
+      {
+       "HandwriteInfo": "17",
+       "IsCorrect": false,
+       "AnswerAnalysis": "比17大且比20小的整数为18、19，第二个空应填写19，学生填写17不符合要求。",
+       "HandwriteInfoPositions": [
+        465,
+        781,
+        511,
+        781,
+        511,
+        836,
+        465,
+        836
+       ],
+       "RightAnswer": "19",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "填空题"
+    }
+   ],
+   "QuestionPositions": [
+    456,
+    192,
+    521,
+    192,
+    521,
+    873,
+    456,
+    873
+   ],
+   "QuestionImagePositions": [],
+   "RightAnswer": "",
+   "Subject": "",
+   "QuestionType": ""
+  },
+  {
+   "MarkItemTitle": "5. 14前面的第5个数是（ ），后面的第5个数是（ ）。",
+   "AnswerInfos": [],
+   "MarkInfos": [
+    {
+     "MarkItemTitle": "14前面的第5个数是（ ）",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "9",
+       "IsCorrect": true,
+       "AnswerAnalysis": "从14往前依次计数，13、12、11、10、9，数到第5个即为9。",
+       "HandwriteInfoPositions": [
+        418,
+        574,
+        455,
+        574,
+        455,
+        610,
+        418,
+        610
+       ],
+       "RightAnswer": "9",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "填空题"
+    },
+    {
+     "MarkItemTitle": "后面的第5个数是（ ）。",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "19",
+       "IsCorrect": true,
+       "AnswerAnalysis": "从14往后依次计数，15、16、17、18、19，数到第5个即为19。",
+       "HandwriteInfoPositions": [
+        395,
+        957,
+        456,
+        957,
+        456,
+        1012,
+        395,
+        1012
+       ],
+       "RightAnswer": "19",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "填空题"
+    }
+   ],
+   "QuestionPositions": [
+    374,
+    192,
+    464,
+    192,
+    464,
+    1059,
+    374,
+    1059
+   ],
+   "QuestionImagePositions": [],
+   "RightAnswer": "",
+   "Subject": "",
+   "QuestionType": ""
+  },
+  {
+   "MarkItemTitle": "6. 一行梨树共有18棵，从左往右数的第7棵和从右往左数的第6棵之间有（）棵梨树。",
+   "AnswerInfos": [],
+   "MarkInfos": [
+    {
+     "MarkItemTitle": "6. 一行梨树共有18棵，从左往右数的第7棵和从右往左数的第6棵之间有（）棵梨树。",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "10",
+       "IsCorrect": false,
+       "AnswerAnalysis": "从右往左数第6棵对应从左往右数第13棵，两棵树之间的梨树数量为13-7-1=5棵。",
+       "HandwriteInfoPositions": [
+        274,
+        433,
+        348,
+        433,
+        348,
+        477,
+        274,
+        477
+       ],
+       "RightAnswer": "5",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "填空题"
+    },
+    {
+     "MarkItemTitle": "15可以拆分为5和方框内的数",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "10",
+       "IsCorrect": true,
+       "AnswerAnalysis": "15减去5等于10，方框内应填10。",
+       "HandwriteInfoPositions": [
+        118,
+        231,
+        179,
+        231,
+        179,
+        280,
+        118,
+        280
+       ],
+       "RightAnswer": "10",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "方框内的数可以拆分为2和7",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "9",
+       "IsCorrect": true,
+       "AnswerAnalysis": "2加7等于9，方框内应填9。",
+       "HandwriteInfoPositions": [
+        122,
+        477,
+        183,
+        477,
+        183,
+        527,
+        122,
+        527
+       ],
+       "RightAnswer": "9",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "9可以拆分为8和方框内的数",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "1",
+       "IsCorrect": true,
+       "AnswerAnalysis": "9减去8等于1，方框内应填1。",
+       "HandwriteInfoPositions": [
+        114,
+        666,
+        174,
+        666,
+        174,
+        715,
+        114,
+        715
+       ],
+       "RightAnswer": "1",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    },
+    {
+     "MarkItemTitle": "13可以拆分为10和方框内的数",
+     "AnswerInfos": [
+      {
+       "HandwriteInfo": "3",
+       "IsCorrect": true,
+       "AnswerAnalysis": "13减去10等于3，方框内应填3。",
+       "HandwriteInfoPositions": [
+        109,
+        890,
+        170,
+        890,
+        170,
+        939,
+        109,
+        939
+       ],
+       "RightAnswer": "3",
+       "KnowledgePoints": []
+      }
+     ],
+     "MarkInfos": [],
+     "QuestionPositions": [],
+     "QuestionImagePositions": [],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "QuestionType": "算式题"
+    }
+   ],
+   "QuestionPositions": [
+    104,
+    123,
+    393,
+    123,
+    393,
+    1020,
+    104,
+    1020
+   ],
+   "QuestionImagePositions": [],
+   "RightAnswer": "",
+   "Subject": "",
+   "QuestionType": ""
+  }
+ ],
+ "QuestionInfo": [
+  {
+   "Angle": 90,
+   "Height": 1080,
+   "Width": 1440,
+   "ResultList": [
+    {
+     "Question": [
+      {
+       "Text": "",
+       "Coord": {
+        "LeftTop": {
+         "X": 940,
+         "Y": 137
+        },
+        "RightTop": {
+         "X": 1184,
+         "Y": 137
+        },
+        "RightBottom": {
+         "X": 1184,
+         "Y": 1079
+        },
+        "LeftBottom": {
+         "X": 940,
+         "Y": 1079
+        }
+       },
+       "GroupType": "",
+       "ResultList": [
+        {
+         "Question": [
+          {
+           "Text": "8+7=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "15",
+           "Coord": {
+            "LeftTop": {
+             "X": 1071,
+             "Y": 295
+            },
+            "RightTop": {
+             "X": 1119,
+             "Y": 295
+            },
+            "RightBottom": {
+             "X": 1119,
+             "Y": 333
+            },
+            "LeftBottom": {
+             "X": 1071,
+             "Y": 333
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "8加7等于15，计算正确。",
+            "RightAnswer": "15"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "0+11=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "",
+           "Coord": {
+            "LeftTop": {
+             "X": 1010,
+             "Y": 311
+            },
+            "RightTop": {
+             "X": 1059,
+             "Y": 311
+            },
+            "RightBottom": {
+             "X": 1059,
+             "Y": 335
+            },
+            "LeftBottom": {
+             "X": 1010,
+             "Y": 335
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": false,
+            "AnswerAnalysis": "0加11等于11。",
+            "RightAnswer": "11"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "7+3+5=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "15",
+           "Coord": {
+            "LeftTop": {
+             "X": 961,
+             "Y": 340
+            },
+            "RightTop": {
+             "X": 1008,
+             "Y": 340
+            },
+            "RightBottom": {
+             "X": 1008,
+             "Y": 379
+            },
+            "LeftBottom": {
+             "X": 961,
+             "Y": 379
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "7加3等于10，10加5等于15，计算正确。",
+            "RightAnswer": "15"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "9+4=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "13",
+           "Coord": {
+            "LeftTop": {
+             "X": 1060,
+             "Y": 572
+            },
+            "RightTop": {
+             "X": 1123,
+             "Y": 572
+            },
+            "RightBottom": {
+             "X": 1123,
+             "Y": 603
+            },
+            "LeftBottom": {
+             "X": 1060,
+             "Y": 603
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "9加4等于13",
+            "RightAnswer": "13"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "1+9=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "10",
+           "Coord": {
+            "LeftTop": {
+             "X": 1001,
+             "Y": 565
+            },
+            "RightTop": {
+             "X": 1059,
+             "Y": 565
+            },
+            "RightBottom": {
+             "X": 1059,
+             "Y": 587
+            },
+            "LeftBottom": {
+             "X": 1001,
+             "Y": 587
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "1加9等于10",
+            "RightAnswer": "10"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "6+7-3=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "10",
+           "Coord": {
+            "LeftTop": {
+             "X": 949,
+             "Y": 614
+            },
+            "RightTop": {
+             "X": 1001,
+             "Y": 614
+            },
+            "RightBottom": {
+             "X": 1001,
+             "Y": 635
+            },
+            "LeftBottom": {
+             "X": 949,
+             "Y": 635
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "6加7等于13，13减3等于10",
+            "RightAnswer": "10"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "9+5=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "14",
+           "Coord": {
+            "LeftTop": {
+             "X": 1062,
+             "Y": 761
+            },
+            "RightTop": {
+             "X": 1119,
+             "Y": 761
+            },
+            "RightBottom": {
+             "X": 1119,
+             "Y": 801
+            },
+            "LeftBottom": {
+             "X": 1062,
+             "Y": 801
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "9加5等于14，计算结果正确。",
+            "RightAnswer": "14"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "5+2=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "7",
+           "Coord": {
+            "LeftTop": {
+             "X": 1012,
+             "Y": 762
+            },
+            "RightTop": {
+             "X": 1065,
+             "Y": 762
+            },
+            "RightBottom": {
+             "X": 1065,
+             "Y": 787
+            },
+            "LeftBottom": {
+             "X": 1012,
+             "Y": 787
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "5加2等于7，计算结果正确。",
+            "RightAnswer": "7"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "9-6+6=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "9",
+           "Coord": {
+            "LeftTop": {
+             "X": 947,
+             "Y": 816
+            },
+            "RightTop": {
+             "X": 994,
+             "Y": 816
+            },
+            "RightBottom": {
+             "X": 994,
+             "Y": 839
+            },
+            "LeftBottom": {
+             "X": 947,
+             "Y": 839
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "先算9减6得3，再加6得9，计算结果正确。",
+            "RightAnswer": "9"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "10-2=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "8",
+           "Coord": {
+            "LeftTop": {
+             "X": 1050,
+             "Y": 991
+            },
+            "RightTop": {
+             "X": 1118,
+             "Y": 991
+            },
+            "RightBottom": {
+             "X": 1118,
+             "Y": 1028
+            },
+            "LeftBottom": {
+             "X": 1050,
+             "Y": 1028
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "10减去2的计算结果为8，与学生手写答案一致。",
+            "RightAnswer": "8"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "10+10=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "20",
+           "Coord": {
+            "LeftTop": {
+             "X": 1010,
+             "Y": 1002
+            },
+            "RightTop": {
+             "X": 1057,
+             "Y": 1002
+            },
+            "RightBottom": {
+             "X": 1057,
+             "Y": 1054
+            },
+            "LeftBottom": {
+             "X": 1010,
+             "Y": 1054
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "10加10的计算结果为20，与学生手写答案一致。",
+            "RightAnswer": "20"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "16+3-6=",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "",
+           "Coord": {
+            "LeftTop": {
+             "X": 948,
+             "Y": 1055
+            },
+            "RightTop": {
+             "X": 1000,
+             "Y": 1055
+            },
+            "RightBottom": {
+             "X": 1000,
+             "Y": 1064
+            },
+            "LeftBottom": {
+             "X": 948,
+             "Y": 1064
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": false,
+            "AnswerAnalysis": "先算16加3得19，再算19减6得13。",
+            "RightAnswer": "13"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        }
+       ],
+       "Index": 0,
+       "PageIndex": 1
+      }
+     ],
+     "Option": [],
+     "Figure": [],
+     "Table": [],
+     "Answer": [],
+     "Parse": [],
+     "Coord": [
+      {
+       "LeftTop": {
+        "X": 940,
+        "Y": 137
+       },
+       "RightTop": {
+        "X": 1184,
+        "Y": 137
+       },
+       "RightBottom": {
+        "X": 1184,
+        "Y": 1079
+       },
+       "LeftBottom": {
+        "X": 940,
+        "Y": 1079
+       }
+      }
+     ],
+     "CoordPageIndex": [
+      1
+     ],
+     "RightAnswer": "",
+     "Subject": "",
+     "KnowledgePoints": []
+    },
+    {
+     "Question": [
+      {
+       "Text": "1. 按顺序写数。",
+       "Coord": {
+        "LeftTop": {
+         "X": 624,
+         "Y": 202
+        },
+        "RightTop": {
+         "X": 860,
+         "Y": 202
+        },
+        "RightBottom": {
+         "X": 860,
+         "Y": 730
+        },
+        "LeftBottom": {
+         "X": 624,
+         "Y": 730
+        }
+       },
+       "GroupType": "",
+       "ResultList": [
+        {
+         "Question": [
+          {
+           "Text": "(1) 1，2，4，7，（），16。",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "填空题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "14",
+           "Coord": {
+            "LeftTop": {
+             "X": 738,
+             "Y": 522
+            },
+            "RightTop": {
+             "X": 802,
+             "Y": 522
+            },
+            "RightBottom": {
+             "X": 802,
+             "Y": 568
+            },
+            "LeftBottom": {
+             "X": 738,
+             "Y": 568
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": false,
+            "AnswerAnalysis": "该数列相邻两项的差依次为1、2、3，后续差值依次递增1，7与下一项的差为4，因此括号内为7+4=11。",
+            "RightAnswer": "11"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "(2) 1，2，3，5，（），（）。",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "填空题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "6",
+           "Coord": {
+            "LeftTop": {
+             "X": 696,
+             "Y": 526
+            },
+            "RightTop": {
+             "X": 728,
+             "Y": 526
+            },
+            "RightBottom": {
+             "X": 728,
+             "Y": 554
+            },
+            "LeftBottom": {
+             "X": 696,
+             "Y": 554
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": false,
+            "AnswerAnalysis": "该数列从第三项起，每一项等于前两项之和，3+5=8，因此第一个括号内为8。",
+            "RightAnswer": "8"
+           }
+          },
+          {
+           "Text": "7",
+           "Coord": {
+            "LeftTop": {
+             "X": 686,
+             "Y": 653
+            },
+            "RightTop": {
+             "X": 742,
+             "Y": 653
+            },
+            "RightBottom": {
+             "X": 742,
+             "Y": 685
+            },
+            "LeftBottom": {
+             "X": 686,
+             "Y": 685
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 1,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": false,
+            "AnswerAnalysis": "第二个括号内为5与前一项8的和，即5+8=13。",
+            "RightAnswer": "13"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "(3) 1，5，9，（），（）。",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "填空题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "13",
+           "Coord": {
+            "LeftTop": {
+             "X": 627,
+             "Y": 480
+            },
+            "RightTop": {
+             "X": 691,
+             "Y": 480
+            },
+            "RightBottom": {
+             "X": 691,
+             "Y": 526
+            },
+            "LeftBottom": {
+             "X": 627,
+             "Y": 526
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "该数列是公差为4的等差数列，9+4=13，因此第一个括号内为13。",
+            "RightAnswer": "13"
+           }
+          },
+          {
+           "Text": "17",
+           "Coord": {
+            "LeftTop": {
+             "X": 624,
+             "Y": 605
+            },
+            "RightTop": {
+             "X": 686,
+             "Y": 605
+            },
+            "RightBottom": {
+             "X": 686,
+             "Y": 653
+            },
+            "LeftBottom": {
+             "X": 624,
+             "Y": 653
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 1,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "第二个括号内为13+4=17。",
+            "RightAnswer": "17"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        }
+       ],
+       "Index": 0,
+       "PageIndex": 1
+      }
+     ],
+     "Option": [],
+     "Figure": [],
+     "Table": [],
+     "Answer": [],
+     "Parse": [],
+     "Coord": [
+      {
+       "LeftTop": {
+        "X": 624,
+        "Y": 202
+       },
+       "RightTop": {
+        "X": 860,
+        "Y": 202
+       },
+       "RightBottom": {
+        "X": 860,
+        "Y": 730
+       },
+       "LeftBottom": {
+        "X": 624,
+        "Y": 730
+       }
+      }
+     ],
+     "CoordPageIndex": [
+      1
+     ],
+     "RightAnswer": "",
+     "Subject": "",
+     "KnowledgePoints": []
+    },
+    {
+     "Question": [
+      {
+       "Text": "2. 一个加数是8，另一个加数是9，和是（ ）。",
+       "Coord": {
+        "LeftTop": {
+         "X": 567,
+         "Y": 195
+        },
+        "RightTop": {
+         "X": 644,
+         "Y": 195
+        },
+        "RightBottom": {
+         "X": 644,
+         "Y": 888
+        },
+        "LeftBottom": {
+         "X": 567,
+         "Y": 888
+        }
+       },
+       "GroupType": "填空题",
+       "ResultList": [],
+       "Index": 0,
+       "PageIndex": 1
+      }
+     ],
+     "Option": [],
+     "Figure": [],
+     "Table": [],
+     "Answer": [
+      {
+       "Text": "17",
+       "Coord": {
+        "LeftTop": {
+         "X": 572,
+         "Y": 795
+        },
+        "RightTop": {
+         "X": 639,
+         "Y": 795
+        },
+        "RightBottom": {
+         "X": 639,
+         "Y": 847
+        },
+        "LeftBottom": {
+         "X": 572,
+         "Y": 847
+        }
+       },
+       "GroupType": "",
+       "ResultList": [],
+       "Index": 0,
+       "PageIndex": 1,
+       "AnswerElement": {
+        "IsCorrect": true,
+        "AnswerAnalysis": "根据加法运算规则，将两个加数相加，8+9=17，因此和为17。",
+        "RightAnswer": "17"
+       }
+      }
+     ],
+     "Parse": [],
+     "Coord": [
+      {
+       "LeftTop": {
+        "X": 567,
+        "Y": 195
+       },
+       "RightTop": {
+        "X": 644,
+        "Y": 195
+       },
+       "RightBottom": {
+        "X": 644,
+        "Y": 888
+       },
+       "LeftBottom": {
+        "X": 567,
+        "Y": 888
+       }
+      }
+     ],
+     "CoordPageIndex": [
+      1
+     ],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "KnowledgePoints": []
+    },
+    {
+     "Question": [
+      {
+       "Text": "3. 一个数的十位上是1，个位上是2，这个数是（ ）。",
+       "Coord": {
+        "LeftTop": {
+         "X": 505,
+         "Y": 195
+        },
+        "RightTop": {
+         "X": 577,
+         "Y": 195
+        },
+        "RightBottom": {
+         "X": 577,
+         "Y": 984
+        },
+        "LeftBottom": {
+         "X": 505,
+         "Y": 984
+        }
+       },
+       "GroupType": "填空题",
+       "ResultList": [],
+       "Index": 0,
+       "PageIndex": 1
+      }
+     ],
+     "Option": [],
+     "Figure": [],
+     "Table": [],
+     "Answer": [
+      {
+       "Text": "12",
+       "Coord": {
+        "LeftTop": {
+         "X": 508,
+         "Y": 878
+        },
+        "RightTop": {
+         "X": 573,
+         "Y": 878
+        },
+        "RightBottom": {
+         "X": 573,
+         "Y": 933
+        },
+        "LeftBottom": {
+         "X": 508,
+         "Y": 933
+        }
+       },
+       "GroupType": "",
+       "ResultList": [],
+       "Index": 0,
+       "PageIndex": 1,
+       "AnswerElement": {
+        "IsCorrect": true,
+        "AnswerAnalysis": "十位上是1代表1个十，个位上是2代表2个一，10+2=12，因此这个数是12。",
+        "RightAnswer": "12"
+       }
+      }
+     ],
+     "Parse": [],
+     "Coord": [
+      {
+       "LeftTop": {
+        "X": 505,
+        "Y": 195
+       },
+       "RightTop": {
+        "X": 577,
+        "Y": 195
+       },
+       "RightBottom": {
+        "X": 577,
+        "Y": 984
+       },
+       "LeftBottom": {
+        "X": 505,
+        "Y": 984
+       }
+      }
+     ],
+     "CoordPageIndex": [
+      1
+     ],
+     "RightAnswer": "",
+     "Subject": "数学",
+     "KnowledgePoints": []
+    },
+    {
+     "Question": [
+      {
+       "Text": "4. 比17大又比20小的数是（ ）和（ ）。",
+       "Coord": {
+        "LeftTop": {
+         "X": 456,
+         "Y": 192
+        },
+        "RightTop": {
+         "X": 521,
+         "Y": 192
+        },
+        "RightBottom": {
+         "X": 521,
+         "Y": 873
+        },
+        "LeftBottom": {
+         "X": 456,
+         "Y": 873
+        }
+       },
+       "GroupType": "",
+       "ResultList": [
+        {
+         "Question": [
+          {
+           "Text": "4. 比17大又比20小的数是（ ）和（ ）。",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "填空题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "18",
+           "Coord": {
+            "LeftTop": {
+             "X": 463,
+             "Y": 625
+            },
+            "RightTop": {
+             "X": 515,
+             "Y": 625
+            },
+            "RightBottom": {
+             "X": 515,
+             "Y": 679
+            },
+            "LeftBottom": {
+             "X": 463,
+             "Y": 679
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "比17大且比20小的整数为18、19，第一个空填写18，符合要求。",
+            "RightAnswer": "18"
+           }
+          },
+          {
+           "Text": "17",
+           "Coord": {
+            "LeftTop": {
+             "X": 465,
+             "Y": 781
+            },
+            "RightTop": {
+             "X": 511,
+             "Y": 781
+            },
+            "RightBottom": {
+             "X": 511,
+             "Y": 836
+            },
+            "LeftBottom": {
+             "X": 465,
+             "Y": 836
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 1,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": false,
+            "AnswerAnalysis": "比17大且比20小的整数为18、19，第二个空应填写19，学生填写17不符合要求。",
+            "RightAnswer": "19"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        }
+       ],
+       "Index": 0,
+       "PageIndex": 1
+      }
+     ],
+     "Option": [],
+     "Figure": [],
+     "Table": [],
+     "Answer": [],
+     "Parse": [],
+     "Coord": [
+      {
+       "LeftTop": {
+        "X": 456,
+        "Y": 192
+       },
+       "RightTop": {
+        "X": 521,
+        "Y": 192
+       },
+       "RightBottom": {
+        "X": 521,
+        "Y": 873
+       },
+       "LeftBottom": {
+        "X": 456,
+        "Y": 873
+       }
+      }
+     ],
+     "CoordPageIndex": [
+      1
+     ],
+     "RightAnswer": "",
+     "Subject": "",
+     "KnowledgePoints": []
+    },
+    {
+     "Question": [
+      {
+       "Text": "5. 14前面的第5个数是（ ），后面的第5个数是（ ）。",
+       "Coord": {
+        "LeftTop": {
+         "X": 374,
+         "Y": 192
+        },
+        "RightTop": {
+         "X": 464,
+         "Y": 192
+        },
+        "RightBottom": {
+         "X": 464,
+         "Y": 1059
+        },
+        "LeftBottom": {
+         "X": 374,
+         "Y": 1059
+        }
+       },
+       "GroupType": "",
+       "ResultList": [
+        {
+         "Question": [
+          {
+           "Text": "14前面的第5个数是（ ）",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "填空题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "9",
+           "Coord": {
+            "LeftTop": {
+             "X": 418,
+             "Y": 574
+            },
+            "RightTop": {
+             "X": 455,
+             "Y": 574
+            },
+            "RightBottom": {
+             "X": 455,
+             "Y": 610
+            },
+            "LeftBottom": {
+             "X": 418,
+             "Y": 610
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "从14往前依次计数，13、12、11、10、9，数到第5个即为9。",
+            "RightAnswer": "9"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "后面的第5个数是（ ）。",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "填空题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "19",
+           "Coord": {
+            "LeftTop": {
+             "X": 395,
+             "Y": 957
+            },
+            "RightTop": {
+             "X": 456,
+             "Y": 957
+            },
+            "RightBottom": {
+             "X": 456,
+             "Y": 1012
+            },
+            "LeftBottom": {
+             "X": 395,
+             "Y": 1012
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "从14往后依次计数，15、16、17、18、19，数到第5个即为19。",
+            "RightAnswer": "19"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        }
+       ],
+       "Index": 0,
+       "PageIndex": 1
+      }
+     ],
+     "Option": [],
+     "Figure": [],
+     "Table": [],
+     "Answer": [],
+     "Parse": [],
+     "Coord": [
+      {
+       "LeftTop": {
+        "X": 374,
+        "Y": 192
+       },
+       "RightTop": {
+        "X": 464,
+        "Y": 192
+       },
+       "RightBottom": {
+        "X": 464,
+        "Y": 1059
+       },
+       "LeftBottom": {
+        "X": 374,
+        "Y": 1059
+       }
+      }
+     ],
+     "CoordPageIndex": [
+      1
+     ],
+     "RightAnswer": "",
+     "Subject": "",
+     "KnowledgePoints": []
+    },
+    {
+     "Question": [
+      {
+       "Text": "6. 一行梨树共有18棵，从左往右数的第7棵和从右往左数的第6棵之间有（）棵梨树。",
+       "Coord": {
+        "LeftTop": {
+         "X": 104,
+         "Y": 123
+        },
+        "RightTop": {
+         "X": 393,
+         "Y": 123
+        },
+        "RightBottom": {
+         "X": 393,
+         "Y": 1020
+        },
+        "LeftBottom": {
+         "X": 104,
+         "Y": 1020
+        }
+       },
+       "GroupType": "",
+       "ResultList": [
+        {
+         "Question": [
+          {
+           "Text": "6. 一行梨树共有18棵，从左往右数的第7棵和从右往左数的第6棵之间有（）棵梨树。",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "填空题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "10",
+           "Coord": {
+            "LeftTop": {
+             "X": 274,
+             "Y": 433
+            },
+            "RightTop": {
+             "X": 348,
+             "Y": 433
+            },
+            "RightBottom": {
+             "X": 348,
+             "Y": 477
+            },
+            "LeftBottom": {
+             "X": 274,
+             "Y": 477
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": false,
+            "AnswerAnalysis": "从右往左数第6棵对应从左往右数第13棵，两棵树之间的梨树数量为13-7-1=5棵。",
+            "RightAnswer": "5"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "15可以拆分为5和方框内的数",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "10",
+           "Coord": {
+            "LeftTop": {
+             "X": 118,
+             "Y": 231
+            },
+            "RightTop": {
+             "X": 179,
+             "Y": 231
+            },
+            "RightBottom": {
+             "X": 179,
+             "Y": 280
+            },
+            "LeftBottom": {
+             "X": 118,
+             "Y": 280
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "15减去5等于10，方框内应填10。",
+            "RightAnswer": "10"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "方框内的数可以拆分为2和7",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "9",
+           "Coord": {
+            "LeftTop": {
+             "X": 122,
+             "Y": 477
+            },
+            "RightTop": {
+             "X": 183,
+             "Y": 477
+            },
+            "RightBottom": {
+             "X": 183,
+             "Y": 527
+            },
+            "LeftBottom": {
+             "X": 122,
+             "Y": 527
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "2加7等于9，方框内应填9。",
+            "RightAnswer": "9"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "9可以拆分为8和方框内的数",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "1",
+           "Coord": {
+            "LeftTop": {
+             "X": 114,
+             "Y": 666
+            },
+            "RightTop": {
+             "X": 174,
+             "Y": 666
+            },
+            "RightBottom": {
+             "X": 174,
+             "Y": 715
+            },
+            "LeftBottom": {
+             "X": 114,
+             "Y": 715
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "9减去8等于1，方框内应填1。",
+            "RightAnswer": "1"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        },
+        {
+         "Question": [
+          {
+           "Text": "13可以拆分为10和方框内的数",
+           "Coord": {
+            "LeftTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightTop": {
+             "X": 0,
+             "Y": 0
+            },
+            "RightBottom": {
+             "X": 0,
+             "Y": 0
+            },
+            "LeftBottom": {
+             "X": 0,
+             "Y": 0
+            }
+           },
+           "GroupType": "算式题",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 0
+          }
+         ],
+         "Option": [],
+         "Figure": [],
+         "Table": [],
+         "Answer": [
+          {
+           "Text": "3",
+           "Coord": {
+            "LeftTop": {
+             "X": 109,
+             "Y": 890
+            },
+            "RightTop": {
+             "X": 170,
+             "Y": 890
+            },
+            "RightBottom": {
+             "X": 170,
+             "Y": 939
+            },
+            "LeftBottom": {
+             "X": 109,
+             "Y": 939
+            }
+           },
+           "GroupType": "",
+           "ResultList": [],
+           "Index": 0,
+           "PageIndex": 1,
+           "AnswerElement": {
+            "IsCorrect": true,
+            "AnswerAnalysis": "13减去10等于3，方框内应填3。",
+            "RightAnswer": "3"
+           }
+          }
+         ],
+         "Parse": [],
+         "Coord": [],
+         "CoordPageIndex": [],
+         "RightAnswer": "",
+         "Subject": "数学",
+         "KnowledgePoints": []
+        }
+       ],
+       "Index": 0,
+       "PageIndex": 1
+      }
+     ],
+     "Option": [],
+     "Figure": [],
+     "Table": [],
+     "Answer": [],
+     "Parse": [],
+     "Coord": [
+      {
+       "LeftTop": {
+        "X": 104,
+        "Y": 123
+       },
+       "RightTop": {
+        "X": 393,
+        "Y": 123
+       },
+       "RightBottom": {
+        "X": 393,
+        "Y": 1020
+       },
+       "LeftBottom": {
+        "X": 104,
+        "Y": 1020
+       }
+      }
+     ],
+     "CoordPageIndex": [
+      1
+     ],
+     "RightAnswer": "",
+     "Subject": "",
+     "KnowledgePoints": []
+    }
+   ],
+   "OrgHeight": 1080,
+   "OrgWidth": 1440,
+   "ImageBase64": "",
+   "ReturnImageUrl": null
+  }
+ ],
+ "RequestId": "650e8dc7-8192-4dc1-87cc-c0e1ce2ce643"
+}
