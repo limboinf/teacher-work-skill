@@ -196,5 +196,78 @@ class BatchManagementTests(unittest.TestCase):
         self.assertEqual(self.service.page_image_bytes(self.page_id), image_bytes())
 
 
+class EssayReviewTests(unittest.TestCase):
+    """老师确认作文评分：AI 原建议保留，确认值用于卷面与报告。"""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.service = BatchService(Path(self.temp.name))
+        self.ai = {"status": "done", "model": "m", "title": "我的妈妈", "full_score": 30, "total": 24,
+                   "level": "良", "dimensions": [
+                       {"name": "内容", "max": 10, "score": 8, "comment": "具体"},
+                       {"name": "结构", "max": 8, "score": 7, "comment": "清楚"},
+                       {"name": "语言", "max": 9, "score": 7, "comment": "通顺"},
+                       {"name": "书写", "max": 3, "score": 2, "comment": "工整"}],
+                   "comment": "选材真实。", "extra_issues": [{"type": "错别字", "origin": "以经", "replace": "已经", "message": ""}]}
+        self.batch_id = self.service.import_results("作文", [("作文.png", {
+            "status": "DONE", "error": None, "pages": [{"image_name": "作文.png", "width": 100, "height": 100, "questions": []}],
+            "essay_review": self.ai, "stats": {}})])
+        self.page_id = self.service.get_batch(self.batch_id)["pages"][0]["id"]
+
+    def result(self):
+        return self.service.get_result(self.page_id)
+
+    def test_partial_changes_keep_unedited_ai_values_and_preserve_ai_original(self):
+        saved = self.service.save_essay_review(self.page_id, {"dimensions": [{"name": "内容", "score": 9.5}], "comment": "有进步"})
+        teacher = saved["essay_review_teacher"]
+        self.assertEqual([d["score"] for d in teacher["dimensions"]], [9.5, 7, 7, 2])
+        self.assertEqual(teacher["total"], 25.5)
+        # 未指定等级时按总分比例重算：25.5/30 = 0.85 → 优
+        self.assertEqual(teacher["level"], "优")
+        self.assertEqual(teacher["comment"], "有进步")
+        self.assertEqual((teacher["ai_total"], teacher["ai_level"]), (24, "良"))
+        self.assertEqual(self.result()["essay_review"], self.ai)
+        self.assertEqual(saved["revision"], self.result()["revision"])
+        self.assertTrue(self.service.get_page(self.page_id)["reviewed"])
+
+    def test_total_and_level_can_be_overridden_and_scores_are_clamped(self):
+        teacher = self.service.save_essay_review(self.page_id, {
+            "total": 20, "level": "中", "dimensions": [{"name": "内容", "score": 99}, {"name": "结构", "score": -1}]})["essay_review_teacher"]
+        self.assertEqual([d["score"] for d in teacher["dimensions"]], [10, 0, 7, 2])
+        self.assertEqual((teacher["total"], teacher["level"]), (20, "中"))
+        # 再次保存以老师上次确认值为基线：只改分项时总分自动求和，等级按比例重算
+        teacher = self.service.save_essay_review(self.page_id, {"dimensions": [{"name": "内容", "score": 10}]})["essay_review_teacher"]
+        self.assertEqual(([d["score"] for d in teacher["dimensions"]], teacher["total"], teacher["level"]), ([10, 0, 7, 2], 19, "中"))
+        teacher = self.service.save_essay_review(self.page_id, {"comment": "再改评语"})["essay_review_teacher"]
+        self.assertEqual((teacher["total"], teacher["level"], teacher["comment"]), (19, "中", "再改评语"))
+
+    def test_level_only_mode_has_no_total_and_rejects_bad_input(self):
+        ai = {**self.ai, "full_score": None, "total": None, "level": "优",
+              "dimensions": [{"name": "语句通顺", "max": None, "score": None, "comment": ""}]}
+        with self.service._db() as db:
+            db.execute("UPDATE pages SET result=? WHERE id=?", (json.dumps({"pages": [], "essay_review": ai}, ensure_ascii=False), self.page_id))
+        teacher = self.service.save_essay_review(self.page_id, {"level": "良"})["essay_review_teacher"]
+        self.assertEqual((teacher["total"], teacher["level"], teacher["dimensions"][0]["score"]), (None, "良", None))
+        for bad in ({"total": 31}, {"total": "高"}, {"level": "等" * 21}, {"comment": "长" * 2001}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.service.save_essay_review(self.page_id, bad)
+
+    def test_score_text_prefers_teacher_and_renders_in_report(self):
+        from app.homework_marker import essay_score_text, render_report_html
+        self.assertEqual(essay_score_text(self.result()), "24/30")
+        self.service.save_essay_review(self.page_id, {"total": 29, "level": "优"})
+        self.assertEqual(essay_score_text(self.result()), "29/30")
+        html = render_report_html({**self.result(), "pages": [
+            {"image_name": "a.png", "width": 100, "height": 100, "questions": [], "image_data_url": ""}]}, "m")
+        self.assertIn("essay-score", html)
+        self.assertIn('"essay_score_text": "29/30"', html)
+        with self.service._db() as db:
+            db.execute("UPDATE pages SET result=? WHERE id=?", (json.dumps({"pages": []}), self.page_id))
+        self.assertIsNone(essay_score_text(self.result()))
+        with self.assertRaisesRegex(ValueError, "没有可确认"):
+            self.service.save_essay_review(self.page_id, {"total": 1})
+
+
 if __name__ == "__main__":
     unittest.main()

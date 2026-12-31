@@ -251,6 +251,28 @@ class TenantAPITests(unittest.TestCase):
         self.assertEqual(owner.get(f"/api/pages/{self.page}/crop?x=0&y=0&w=4&h=4&max=10").status_code, 422)
         self.assertEqual(self.clients[1].get(f"/api/pages/{self.page}/crop?x=0&y=0&w=4&h=4").status_code, 404)
 
+    def test_essay_review_confirmation_is_owner_only_and_validated(self):
+        owner = self.clients[0]
+        ai = {"status": "done", "full_score": 40, "total": 32, "level": "良", "dimensions": [
+            {"name": "内容", "max": 20, "score": 15, "comment": ""}, {"name": "语言", "max": 20, "score": 17, "comment": ""}],
+            "comment": "AI 总评", "extra_issues": []}
+        with self.api.service._db() as db:
+            db.execute("UPDATE pages SET result=? WHERE id=?", (json.dumps({
+                "status": "DONE", "revision": 0, "stats": {"questions": 0},
+                "pages": [{"width": 8, "height": 8, "questions": []}], "essay_review": ai}), self.page))
+        self.assertEqual(self.clients[1].put(f"/api/pages/{self.page}/essay-review", json={"total": 30}).status_code, 404)
+        self.assertEqual(self.manager_clients[0].put(f"/api/pages/{self.page}/essay-review", json={"total": 30}).status_code, 404)
+        self.assertEqual(owner.put(f"/api/pages/{self.page}/essay-review", json={"total": 41}).status_code, 400)
+        response = owner.put(f"/api/pages/{self.page}/essay-review", json={
+            "dimensions": [{"name": "内容", "score": 18}], "comment": "有进步，注意书写"})
+        self.assertEqual(response.status_code, 200, response.text)
+        teacher = response.json()["essay_review_teacher"]
+        self.assertEqual((teacher["total"], teacher["level"], teacher["comment"]), (35, "优", "有进步，注意书写"))
+        result = owner.get(f"/api/pages/{self.page}/result").json()
+        self.assertEqual(result["essay_review"], ai)
+        self.assertEqual(result["essay_review_teacher"]["ai_total"], 32)
+        self.assertEqual(result["revision"], 1)
+
     def test_zip_and_pdf_exports(self):
         owner = self.clients[0]
         image = io.BytesIO()

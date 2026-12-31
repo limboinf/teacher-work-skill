@@ -1005,6 +1005,20 @@ function render() {
     img.alt = page.image_name;
     imgWrap.append(img);
     const layer = inkLayer(imgWrap, page);
+    // 作文分写在首页右上角（老师确认的分数优先），随红笔图层一起导出
+    if (pi === 0 && DATA.essay_score_text) {
+      const score = document.createElementNS(SVGNS, "text");
+      score.setAttribute("class", "penmark essay-score");
+      score.setAttribute("x", page.width * 0.97);
+      score.setAttribute("y", page.height * 0.015 + page.width * 0.045);
+      score.setAttribute("text-anchor", "end");
+      score.setAttribute("fill", "#d92d20");
+      score.setAttribute("font-size", Math.round(page.width * 0.045));
+      score.setAttribute("font-weight", "bold");
+      score.setAttribute("font-family", '"Kaiti SC", "STKaiti", "KaiTi", "PingFang SC", sans-serif');
+      score.textContent = DATA.essay_score_text;
+      layer.append(score);
+    }
 
     const head = $("div", "page-head");
     const tally = pageTally(page);
@@ -1136,9 +1150,24 @@ def write_combined(named_results: list, out_root: Path, label: str) -> Path:
     return out_dir
 
 
+def essay_score_text(result: dict) -> str | None:
+    """卷面右上角的作文分数：老师确认的优先，其次 AI 建议；都没有则不写。"""
+    for key in ("essay_review_teacher", "essay_review"):
+        review = (result or {}).get(key)
+        if not isinstance(review, dict) or review.get("status") != "done":
+            continue
+        if review.get("total") is not None and review.get("full_score") is not None:
+            return f"{review['total']}/{review['full_score']}"
+        level = str(review.get("level") or "").strip()
+        if level:
+            return level
+    return None
+
+
 def render_report_html(result: dict, meta_text: str) -> str:
     payload = prettify_for_display(json.loads(json.dumps(result)))
     payload["meta_text"] = meta_text
+    payload["essay_score_text"] = essay_score_text(result)
     # 文件名和识别文本也可能包含 </script>；避免提前结束报告的数据脚本。
     data = json.dumps(payload, ensure_ascii=False).replace("<", "\\u003c").replace(
         ">", "\\u003e").replace("&", "\\u0026")

@@ -40,8 +40,22 @@ const result: PageResult = {
 
 // 不模拟编辑会话逻辑；仅隔离 Konva 画布渲染，验证只读参数与保存边界。
 vi.mock('./paper-stage', () => ({
-  PaperStage: ({ readOnly }: { readOnly?: boolean }) => (
-    <div data-testid='paper-stage'>{readOnly ? '只读画布' : '可编辑画布'}</div>
+  PaperStage: ({
+    readOnly,
+    scoreText,
+    pendingTextRequest,
+  }: {
+    readOnly?: boolean
+    scoreText?: string
+    pendingTextRequest?: { id: string; text: string } | null
+  }) => (
+    <div data-testid='paper-stage'>
+      <span>{readOnly ? '只读画布' : '可编辑画布'}</span>
+      <span data-testid='score'>{scoreText ?? ''}</span>
+      {pendingTextRequest && (
+        <span data-testid='placing'>{pendingTextRequest.text}</span>
+      )}
+    </div>
   ),
 }))
 
@@ -282,6 +296,53 @@ describe('read-only school grading detail', () => {
     )
   })
 
+  it('puts the teacher-confirmed essay score on the paper and places findings on click', async () => {
+    vi.spyOn(gradingApi, 'getResult').mockResolvedValue({
+      ...result,
+      essay_review: {
+        status: 'done',
+        full_score: 40,
+        total: 32,
+        level: '良',
+        dimensions: [{ name: '内容', max: 20, score: 15, comment: '真实' }],
+        comment: 'AI 总评',
+        extra_issues: [
+          { type: '错别字', origin: '以经', replace: '已经', message: '' },
+        ],
+      },
+      essay_review_teacher: {
+        status: 'done',
+        source: 'teacher',
+        full_score: 40,
+        total: 36,
+        level: '优',
+        dimensions: [{ name: '内容', max: 20, score: 19, comment: '真实' }],
+        comment: '老师总评',
+        ai_total: 32,
+        ai_level: '良',
+        confirmed_at: '2027-01-01T00:00:00Z',
+      },
+    })
+    const screen = await render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PaperEditor pageId='page1' />
+      </QueryClientProvider>
+    )
+    await expect.element(screen.getByTestId('score')).toHaveTextContent('36/40')
+    await userEvent.click(
+      screen.getByRole('button', { name: '标注到卷面：以经' })
+    )
+    await expect
+      .element(screen.getByText(/点击卷面放置标注：以经 → 已经/))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByTestId('placing'))
+      .toHaveTextContent('以经 → 已经')
+    await userEvent.keyboard('{Escape}')
+    await expect.element(screen.getByTestId('placing')).not.toBeInTheDocument()
+    await expect.element(screen.getByRole('status')).not.toBeInTheDocument()
+  })
+
   describe('review desk actions', () => {
     const answer = (
       fields: Partial<PageResult['pages'][0]['questions'][0]['answers'][0]>
@@ -458,7 +519,9 @@ describe('read-only school grading detail', () => {
       // 常用批语本机记住最近使用
       await userEvent.click(screen.getByRole('button', { name: '常用' }).nth(1))
       await expect
-        .element(screen.getByRole('button', { name: '进步很大 字迹工整' }).first())
+        .element(
+          screen.getByRole('button', { name: '进步很大 字迹工整' }).first()
+        )
         .toBeInTheDocument()
     })
   })

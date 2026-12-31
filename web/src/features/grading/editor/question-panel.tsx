@@ -22,6 +22,7 @@ import {
 import {
   FALLBACK_GRADES,
   type EssayReview,
+  type EssayTeacherReview,
   type GradeId,
   type GradingProfile,
   type LlmSummary,
@@ -43,6 +44,9 @@ type QuestionPanelProps = {
   reviewSummary?: ReviewSummary | null
   llmSummary?: LlmSummary | null
   essayReview?: EssayReview | null
+  essayTeacher?: EssayTeacherReview | null
+  pageId?: string
+  onPlaceText?: (text: string) => void
   questions: Question[]
   verdictOf: (questionIndex: number, answerIndex: number) => boolean | null
   markOf: (questionIndex: number, answerIndex: number) => MarkPlacement
@@ -81,6 +85,9 @@ export function QuestionPanel({
   reviewSummary,
   llmSummary,
   essayReview,
+  essayTeacher,
+  pageId,
+  onPlaceText,
   questions,
   verdictOf,
   markOf,
@@ -217,7 +224,15 @@ export function QuestionPanel({
     return (
       <div className='space-y-3 p-4 text-sm text-muted-foreground'>
         {renderProfileCard()}
-        {essayReview && <EssayReviewCard review={essayReview} />}
+        {essayReview && pageId && (
+          <EssayReviewCard
+            pageId={pageId}
+            review={essayReview}
+            teacher={essayTeacher}
+            readOnly={readOnly}
+            onPlaceText={onPlaceText}
+          />
+        )}
         <p>
           {readOnly
             ? '云端没有切出题目，请查看卷面。'
@@ -232,7 +247,15 @@ export function QuestionPanel({
       <div className='space-y-4 p-3'>
         {renderProfileCard()}
 
-        {essayReview && <EssayReviewCard review={essayReview} />}
+        {essayReview && pageId && (
+          <EssayReviewCard
+            pageId={pageId}
+            review={essayReview}
+            teacher={essayTeacher}
+            readOnly={readOnly}
+            onPlaceText={onPlaceText}
+          />
+        )}
 
         {llmSummary && (llmSummary.reviewed || llmSummary.error) ? (
           <div className='flex gap-2 rounded-lg border border-sky-500/30 bg-sky-500/5 p-2.5 text-xs leading-relaxed'>

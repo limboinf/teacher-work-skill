@@ -62,6 +62,56 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _half(value) -> int | float:
+    """分数精确到 0.5；整数就存整数，避免卷面出现 29.0/30。"""
+    value = round(float(value) * 2) / 2
+    return int(value) if value == int(value) else value
+
+
+def essay_teacher_review(ai: dict, base: dict, changes: dict) -> dict:
+    """把老师的修改合到当前确认值（首次为 AI 建议）上；分数截断到各项满分。
+
+    总分：显式给的总分优先；改了分项就按分项求和；都没动就沿用。
+    等级：显式给的优先；有满分时按总分比例重算；否则沿用。
+    """
+    full = ai.get("full_score")
+    overrides = {}
+    for item in changes.get("dimensions") or []:
+        if isinstance(item, dict) and item.get("name") is not None:
+            overrides[str(item["name"])] = item.get("score")
+    base_dims = {str(d.get("name")): d for d in base.get("dimensions") or [] if isinstance(d, dict)}
+    dims = []
+    for dim in ai.get("dimensions") or []:
+        name = str(dim.get("name"))
+        score = overrides[name] if name in overrides else base_dims.get(name, dim).get("score")
+        if dim.get("max") is None or not isinstance(score, (int, float)) or isinstance(score, bool):
+            score = None
+        else:
+            score = _half(max(0, min(dim["max"], float(score))))
+        dims.append({"name": dim.get("name"), "max": dim.get("max"), "score": score,
+                     "comment": dim.get("comment", "")})
+    total = changes.get("total", base.get("total"))
+    if total is not None and (isinstance(total, bool) or not isinstance(total, (int, float))
+                              or full is None or not 0 <= total <= full):
+        raise ValueError(f"总分须为 0 到 {full} 之间的数字")
+    if "total" not in changes and overrides and all(d["score"] is not None for d in dims):
+        total = sum(d["score"] for d in dims)
+    if total is not None:
+        total = _half(total)
+    level = str(changes.get("level") or base.get("level") or "").strip()
+    if len(level) > 20:
+        raise ValueError("等级不能超过 20 个字")
+    if "level" not in changes and full and total is not None:
+        ratio = total / full
+        level = ("优", "良", "中", "待提高")[0 if ratio >= 0.85 else 1 if ratio >= 0.7 else 2 if ratio >= 0.6 else 3]
+    comment = str(changes.get("comment", base.get("comment")) or "").strip()
+    if len(comment) > 2000:
+        raise ValueError("评语不能超过 2000 个字")
+    return {"status": "done", "source": "teacher", "full_score": full, "total": total,
+            "level": level or None, "dimensions": dims, "comment": comment,
+            "ai_total": ai.get("total"), "ai_level": ai.get("level"), "confirmed_at": _now()}
+
+
 def _recount(result: dict) -> dict:
     stats = dict.fromkeys(_STATS, 0)
     for page in result.get("pages", []):
@@ -721,7 +771,8 @@ class BatchService:
             outputs = result.get("pages") or []
             for output in outputs:
                 merged["pages"].append({**output, "page_id": page["id"], "page_name": page["name"],
-                                        "essay_review": result.get("essay_review")})
+                                        "essay_review": result.get("essay_review"),
+                                        "essay_review_teacher": result.get("essay_review_teacher")})
             for key in _STATS:
                 merged["stats"][key] += (result.get("stats") or {}).get(key, 0)
         return _recount(merged)
@@ -752,6 +803,24 @@ class BatchService:
                 except binascii.Error:
                     break
         return None
+
+    def save_essay_review(self, page_id: str, changes: dict) -> dict:
+        """老师确认作文评分：总分/分项分/等级/评语。AI 原建议保留在 essay_review 不动。"""
+        with self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT result,status FROM pages WHERE id=?", (page_id,)).fetchone()
+            if not row or not row["result"] or row["status"] != "done":
+                raise ValueError("本页尚无可复核的批改结果")
+            result = json.loads(row["result"])
+            ai = result.get("essay_review")
+            if not isinstance(ai, dict) or ai.get("status") != "done":
+                raise ValueError("本页没有可确认的作文评分")
+            teacher = essay_teacher_review(ai, result.get("essay_review_teacher") or ai, changes)
+            result["essay_review_teacher"] = teacher
+            result["revision"] = result.get("revision", 0) + 1
+            db.execute("UPDATE pages SET result=?,reviewed=1 WHERE id=?",
+                       (json.dumps(_recount(result), ensure_ascii=False), page_id))
+            return {"revision": result["revision"], "essay_review_teacher": teacher}
 
     def rename_batch(self, batch_id: str, title, *, school_id: str, owner_user_id: str) -> str:
         title = str(title or "").strip()

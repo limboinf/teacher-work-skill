@@ -46,6 +46,9 @@ type PaperStageProps = {
   imageUrl: string
   // 作文建议分，以红笔写在卷面右上角（随 AI 图层显隐，导出图片时一并输出）
   scoreText?: string
+  // 外部请求：下一次点击卷面时把给定文字放上去（补充发现一键落标）
+  pendingTextRequest?: { id: string; text: string } | null
+  onPendingTextHandled?: (id: string) => void
   width: number
   height: number
   questions: Question[]
@@ -106,7 +109,14 @@ function useContainerSize() {
   return [ref, size] as const
 }
 
-type TextDraft = { id: string | null; x: number; y: number; value: string }
+type TextDraft = {
+  id: string | null
+  x: number
+  y: number
+  value: string
+  // 预填文字：落点确定后直接成字，不再弹输入框
+  skipEditor?: boolean
+}
 
 type View = { scale: number; x: number; y: number }
 
@@ -160,6 +170,10 @@ export function PaperStage(props: PaperStageProps) {
   const [spaceDown, setSpaceDown] = useState(false)
   const penSeen = useRef(false)
   const pendingText = useRef<TextDraft | null>(null)
+  const placeRequest = useRef(props.pendingTextRequest ?? null)
+  useEffect(() => {
+    placeRequest.current = props.pendingTextRequest ?? null
+  }, [props.pendingTextRequest])
 
   const panning = props.readOnly || settings.tool === 'hand' || spaceDown
   const selectedItem = settings.tool === 'select' ? pickedItem : null
@@ -264,10 +278,25 @@ export function PaperStage(props: PaperStageProps) {
   const handlePointerDown = (e: KonvaEventObject<PointerEvent>) => {
     const evt = e.evt
     if (evt.pointerType === 'pen') penSeen.current = true
+    const placing = !props.readOnly && placeRequest.current !== null
     // 防误触：用过手写笔后，手指只负责平移
-    if (panning || (evt.pointerType === 'touch' && penSeen.current)) return
+    if (
+      (panning && !placing) ||
+      (evt.pointerType === 'touch' && penSeen.current)
+    )
+      return
     const [point] = toImagePoints(evt)
     const { tool } = settings
+    if (placing) {
+      pendingText.current = {
+        id: null,
+        x: point[0],
+        y: point[1],
+        value: placeRequest.current!.text,
+        skipEditor: true,
+      }
+      return
+    }
 
     if (tool === 'pen' || tool === 'highlighter') {
       setLive({ points: [point], simulate: evt.pointerType !== 'pen' })
@@ -316,6 +345,23 @@ export function PaperStage(props: PaperStageProps) {
 
   const handlePointerUp = () => {
     if (props.readOnly) return
+    if (pendingText.current?.skipEditor) {
+      const draft = pendingText.current
+      props.onAddItem({
+        id: newId(),
+        type: 'text',
+        x: draft.x,
+        y: draft.y,
+        text: draft.value,
+        color: settings.color,
+        font_size: fontSize(settings.size),
+      })
+      if (placeRequest.current)
+        props.onPendingTextHandled?.(placeRequest.current.id)
+      placeRequest.current = null
+      pendingText.current = null
+      return
+    }
     if (pendingText.current) {
       setTextDraft(pendingText.current)
       pendingText.current = null

@@ -370,8 +370,27 @@ def page_result(page_id: str, identity: Identity = Depends(teacher_identity)):
         "review_summary": result.get("review_summary"),
         "llm_summary": result.get("llm_summary"),
         "essay_review": result.get("essay_review"),
+        "essay_review_teacher": result.get("essay_review_teacher"),
         "pages": pages,
     }
+
+
+class EssayReviewUpdate(BaseModel):
+    total: float | None = None
+    level: str | None = None
+    comment: str | None = None
+    dimensions: list[dict] = Field(default_factory=list)
+
+
+@app.put("/api/pages/{page_id}/essay-review")
+def save_essay_review(page_id: str, body: EssayReviewUpdate,
+                      identity: Identity = Depends(teacher_identity)):
+    """老师确认作文总分、分项分、等级与评语；AI 原建议保留用于对照。"""
+    _page_or_404(page_id, identity)
+    try:
+        return service.save_essay_review(page_id, body.model_dump(exclude_unset=True))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
 
 
 class VerdictChange(BaseModel):

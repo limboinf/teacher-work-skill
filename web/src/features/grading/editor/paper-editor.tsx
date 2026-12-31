@@ -5,6 +5,7 @@ import {
   ListChecks,
   Loader2,
   Printer,
+  Pin,
   Redo2,
   Save,
   Undo2,
@@ -25,7 +26,6 @@ import { Switch } from '@/components/ui/switch'
 import {
   ApiError,
   DEFAULT_MARK,
-  type EssayReview,
   type GradeId,
   type MarkPlacement,
   type PageResult,
@@ -40,13 +40,23 @@ import { Toolbar } from './toolbar'
 import { type ToolSettings, toolShortcuts } from './tools'
 import { type Snapshot, useEditorState, verdictKey } from './use-editor-state'
 
-// 导出图片时写在卷面右上角的作文建议分
-const essayScoreText = (review?: EssayReview | null) => {
+// 导出图片时写在卷面右上角的作文分：老师确认的优先，其次 AI 建议分
+const essayScoreText = (result: PageResult) => {
+  const teacher = result.essay_review_teacher
+  if (teacher?.status === 'done') {
+    if (teacher.full_score != null && teacher.total != null)
+      return `${teacher.total}/${teacher.full_score}`
+    if (teacher.level) return teacher.level
+  }
+  const review = result.essay_review
   if (!review || review.status !== 'done') return undefined
   if (review.full_score != null && review.total != null)
     return `${review.total}/${review.full_score}`
   return review.level ?? undefined
 }
+
+// 补充发现一键落标：等老师在卷面上点一下放置位置
+export type PendingTextRequest = { id: string; text: string }
 
 export function PaperEditor({
   batchId,
@@ -190,6 +200,7 @@ function EditorSession({
   const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null)
   // 窄屏和平板：题目面板收进右侧抽屉
   const [panelOpen, setPanelOpen] = useState(false)
+  const [placeText, setPlaceText] = useState<PendingTextRequest | null>(null)
   const [saving, setSaving] = useState(false)
   const [changingGrade, setChangingGrade] = useState(false)
 
@@ -388,6 +399,10 @@ function EditorSession({
 
   // 快捷键：工具字母、1/2/3 改判、撤销重做、保存
   const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === 'Escape' && placeText) {
+      setPlaceText(null)
+      return
+    }
     if (readOnly) return
     if (
       e.target instanceof HTMLInputElement ||
@@ -445,6 +460,10 @@ function EditorSession({
     reviewSummary: result.review_summary,
     llmSummary: result.llm_summary,
     essayReview: result.essay_review,
+    essayTeacher: result.essay_review_teacher,
+    pageId: result.page_id,
+    onPlaceText: (text: string) =>
+      setPlaceText({ id: crypto.randomUUID(), text }),
     questions,
     verdictOf,
     markOf,
@@ -561,13 +580,34 @@ function EditorSession({
         </div>
       </div>
 
+      {placeText && (
+        <div
+          role='status'
+          className='flex items-center gap-2 border-b bg-sky-500/10 px-3 py-1.5 text-xs text-sky-900 dark:text-sky-200'
+        >
+          <Pin className='size-3.5 shrink-0' />
+          <span className='min-w-0 flex-1 truncate'>
+            点击卷面放置标注：{placeText.text}
+          </span>
+          <button
+            type='button'
+            className='shrink-0 text-primary hover:underline'
+            onClick={() => setPlaceText(null)}
+          >
+            取消（Esc）
+          </button>
+        </div>
+      )}
+
       <div className='flex min-h-0 flex-1'>
         {!readOnly && <Toolbar settings={settings} onChange={setSettings} />}
         <div className='min-w-0 flex-1'>
           <PaperStage
             readOnly={readOnly}
             ref={stageRef}
-            scoreText={essayScoreText(result.essay_review)}
+            scoreText={essayScoreText(result)}
+            pendingTextRequest={placeText}
+            onPendingTextHandled={() => setPlaceText(null)}
             imageUrl={gradingApi.imageUrl(result.page_id)}
             width={page.width}
             height={page.height}

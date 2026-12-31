@@ -232,14 +232,15 @@ def review_checklist(report, max_questions=CHECKLIST_QUESTIONS):
 
 
 def essay_summary(result):
-    """作文批次没有逐题作答，按页汇总 AI 评分供老师核对。"""
+    """作文批次没有逐题作答，按页汇总评分供老师核对；老师确认过的优先于 AI 建议。"""
     essays = []
     for page_number, page in enumerate(_items((result or {}).get("pages")), 1):
-        review = page.get("essay_review")
+        review = page.get("essay_review_teacher") or page.get("essay_review")
         if not isinstance(review, dict):
             continue
         essays.append({"reference": f"第{page_number}页", "page_id": _text(page.get("page_id")),
                        "image_name": _text(page.get("image_name")), "status": _text(review.get("status")),
+                       "source": _text(review.get("source")) or "ai",
                        "total": review.get("total"), "full_score": review.get("full_score"),
                        "level": _text(review.get("level")), "error": _text(review.get("error"))})
     return essays

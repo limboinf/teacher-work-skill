@@ -120,6 +120,32 @@ export type EssayReview = {
   error?: string
 }
 
+// 老师确认后的作文评分；AI 原建议保留在 essay_review 用于对照
+export type EssayTeacherReview = {
+  status: 'done'
+  source: 'teacher'
+  full_score: number | null
+  total: number | null
+  level: string | null
+  dimensions: {
+    name: string
+    max: number | null
+    score: number | null
+    comment: string
+  }[]
+  comment: string
+  ai_total: number | null
+  ai_level: string | null
+  confirmed_at: string
+}
+
+export type EssayReviewUpdate = {
+  total?: number | null
+  level?: string | null
+  comment?: string | null
+  dimensions?: { name: string; score: number | null }[]
+}
+
 export type PageStatus =
   | 'pending'
   | 'submitting'
@@ -357,6 +383,7 @@ export type PageResult = {
   review_summary?: ReviewSummary | null
   llm_summary?: LlmSummary | null
   essay_review?: EssayReview | null
+  essay_review_teacher?: EssayTeacherReview | null
   pages: ResultPage[]
 }
 
@@ -495,6 +522,11 @@ export const gradingApi = {
     ),
   getResult: (pageId: string) =>
     request<PageResult>(`/api/pages/${pageId}/result`),
+  saveEssayReview: (pageId: string, body: EssayReviewUpdate) =>
+    request<{ revision: number; essay_review_teacher: EssayTeacherReview }>(
+      `/api/pages/${pageId}/essay-review`,
+      json('PUT', body)
+    ),
   imageUrl: (pageId: string) => `/api/pages/${pageId}/image`,
   saveCanvas: (
     pageId: string,
