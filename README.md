@@ -250,12 +250,31 @@ app/homework_marker.py
 | data/初中数学一元一次方程.jpg | 7 块→9 题 | 12 | 全对 | LaTeX 答案转写后目视核对 |
 | data/七年级下册数学作业本.jpg | 3 块→6 题 | 6 | 全对（含多行解题步骤+法二） | 同上 |
 
-## Skill 化路线（下一步）
+## Skill 包（Codex / Claude Code / WorkBuddy 装了就能用）
 
-1. 输入约定：图片路径（或目录），可选 `--step-correction` 等开关
-2. 输出约定：`result.json`（结构化，机器可读）+ `report.html`（人可读），Skill 描述里写清 schema
-3. 密钥：沿用 `TENCENTCLOUD_SECRET_ID/KEY` 环境变量，平台侧注入
-4. 可扩展：错题知识点汇总（跨多张统计）、`AssistMarkType=2` 整页辅助批改（拿标准答案卷对照）
+`skills/teacher-work/` 是符合 Agent Skills 规范的技能包：`SKILL.md` + `scripts/teacher_work.py` + `references/` + `schemas/`。把「批改作业 → 看错题 → 汇总知识点 → 讲评课教案 → 家校通报草稿」封装成一条命令行，stdout 一行 JSON、stderr 人读提示，不编造成绩。
+
+```bash
+# 安装（任何扫描 ~/.agents/skills 的 Agent）
+ln -s "$(pwd)/skills/teacher-work" ~/.agents/skills/teacher-work
+# 远程模式：任意 Python；本地模式：用仓库 .venv，密钥读 TENCENTCLOUD_* 或 .env
+export TEACHER_WORK_BASE_URL=https://你的域名 TEACHER_WORK_TOKEN=twt_xxx
+python ~/.agents/skills/teacher-work/scripts/teacher_work.py grade ./作业照片 --title 第三单元 --subject math --grade g7 --wait
+python …/teacher_work.py summary <batch_id> <batch_id>      # 跨批次错题 / 知识点汇总
+python …/teacher_work.py drafts <batch_id> --style brief    # 讲评课教案 + 家校通报草稿（只生成不代发）
+```
+
+| 命令 | 输出 |
+|---|---|
+| `grade <图片/PDF/目录>` | `result.json`（带 `schema_version`）、`report.json` / `report.md`（学情报告）、`summary.md` |
+| `result <batch_id>` | 同上（已有批次） |
+| `summary <batch_id…>` | `summary.json` / `summary.md`：知识点按名称合并、错因分布、讲评清单按错的人数排序 |
+| `drafts <batch_id>` | `lesson_plan.md`、`notice.txt`（默认不点名未交学生；自动存进「我的资料」） |
+| `schema` | 导出 `result.schema.json` / `report.schema.json`（draft-07） |
+
+退出码：`0` 成功、`2` 用法、`3` 缺配置或密钥（给出获取指引，不 mock）、`4` 远端拒绝（401 / 402 / 403 / 404 均附处理建议）、`5` 批改失败或超时。输入输出字段见 [skills/teacher-work/references/io-schemas.md](skills/teacher-work/references/io-schemas.md)，各 Agent 安装方式见 [installation.md](skills/teacher-work/references/installation.md)。
+
+## 手动部署
 
 ## 手动部署
 

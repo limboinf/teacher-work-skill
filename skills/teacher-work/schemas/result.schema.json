@@ -1,0 +1,252 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://teacher-work.local/schemas/grading-result.v1.json",
+  "title": "GradingResult",
+  "description": "一页或一批作业的批改结果",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "status",
+    "pages",
+    "stats"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        1,
+        2
+      ],
+      "description": "1 = 基础字段；2 = 标准答案规则引擎写入后（追加可选字段，向后兼容）"
+    },
+    "status": {
+      "type": "string",
+      "description": "云端任务状态：DONE / FAIL / RUN 等"
+    },
+    "error": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "revision": {
+      "type": "integer",
+      "description": "每次复核保存 +1，用于并发保护"
+    },
+    "grading_run_id": {
+      "type": "string"
+    },
+    "paper_version_id": {
+      "type": "string"
+    },
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "questions"
+        ],
+        "properties": {
+          "page_id": {
+            "type": "string"
+          },
+          "image_name": {
+            "type": "string"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "questions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "index",
+                "title",
+                "answers"
+              ],
+              "properties": {
+                "index": {
+                  "type": [
+                    "string",
+                    "integer"
+                  ]
+                },
+                "type": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "right_answer": {
+                  "type": "string"
+                },
+                "knowledge_points": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "analysis": {
+                  "type": "string"
+                },
+                "box": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "score": {
+                  "type": "number"
+                },
+                "full_score": {
+                  "type": "number"
+                },
+                "answers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "handwriting"
+                    ],
+                    "properties": {
+                      "handwriting": {
+                        "type": "string",
+                        "description": "识别到的学生作答（LaTeX 原样）"
+                      },
+                      "is_correct": {
+                        "type": [
+                          "boolean",
+                          "string",
+                          "null"
+                        ],
+                        "enum": [
+                          true,
+                          false,
+                          "partial",
+                          null
+                        ],
+                        "description": "true 对 / false 错 / \"partial\" 半对 / null 未判定"
+                      },
+                      "right_answer": {
+                        "type": "string"
+                      },
+                      "analysis": {
+                        "type": "string"
+                      },
+                      "box": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "number"
+                          },
+                          "minItems": 2,
+                          "maxItems": 2
+                        }
+                      },
+                      "teacher_comment": {
+                        "type": "string"
+                      },
+                      "error_type": {
+                        "type": "string"
+                      },
+                      "reviewed": {
+                        "type": "boolean"
+                      },
+                      "score": {
+                        "type": "number"
+                      },
+                      "full_score": {
+                        "type": "number"
+                      },
+                      "rule_result": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      },
+                      "decision_source": {
+                        "type": "string"
+                      },
+                      "needs_review": {
+                        "type": "boolean"
+                      },
+                      "reason_code": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": [
+        "correct",
+        "wrong"
+      ],
+      "properties": {
+        "questions": {
+          "type": "integer"
+        },
+        "answers": {
+          "type": "integer"
+        },
+        "correct": {
+          "type": "integer"
+        },
+        "wrong": {
+          "type": "integer"
+        },
+        "partial": {
+          "type": "integer"
+        },
+        "unknown": {
+          "type": "integer"
+        },
+        "score": {
+          "type": "number"
+        },
+        "full_score": {
+          "type": "number"
+        }
+      }
+    }
+  }
+}

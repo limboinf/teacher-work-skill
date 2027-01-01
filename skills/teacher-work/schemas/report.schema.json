@@ -1,0 +1,187 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://teacher-work.local/schemas/learning-report.v1.json",
+  "title": "LearningReport",
+  "description": "单次作业学情报告（只反映本次作业）",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "totals",
+    "questions"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "totals": {
+      "type": "object",
+      "properties": {
+        "pages": {
+          "type": "integer"
+        },
+        "questions": {
+          "type": "integer"
+        },
+        "answers": {
+          "type": "integer"
+        },
+        "correct": {
+          "type": "integer"
+        },
+        "wrong": {
+          "type": "integer"
+        },
+        "partial": {
+          "type": "integer"
+        },
+        "unknown": {
+          "type": "integer"
+        },
+        "reviewed": {
+          "type": "integer"
+        }
+      }
+    },
+    "accuracy": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "description": "得分率：半对按 0.5 计；无已判定作答为 null"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "knowledge_points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "questions",
+          "wrong"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "questions": {
+            "type": "integer"
+          },
+          "correct": {
+            "type": "integer"
+          },
+          "wrong": {
+            "type": "integer"
+          },
+          "unknown": {
+            "type": "integer"
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "wrong_answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "reference",
+          "handwriting"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "handwriting": {
+            "type": "string"
+          },
+          "right_answer": {
+            "type": "string"
+          },
+          "knowledge_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "teacher_comment": {
+            "type": "string"
+          },
+          "partial": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "error_types": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "reference",
+          "total"
+        ],
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "index": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "knowledge_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "correct": {
+            "type": "integer"
+          },
+          "wrong": {
+            "type": "integer"
+          },
+          "partial": {
+            "type": "integer"
+          },
+          "unknown": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "review_checklist": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "recommendations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}

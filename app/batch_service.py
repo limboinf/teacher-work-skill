@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -1003,10 +1004,12 @@ class BatchService:
             try:
                 client = marker.build_client(args)
             except Exception:
+                missing = not all(os.environ.get(k) for k in ("TENCENTCLOUD_SECRET_ID", "TENCENTCLOUD_SECRET_KEY"))
+                hint = ("缺少腾讯云密钥：请设置 TENCENTCLOUD_SECRET_ID / TENCENTCLOUD_SECRET_KEY（获取方式见 README「密钥获取」）。"
+                        if missing else "无法初始化云客户端，请检查服务器密钥及 SDK 配置。")
                 for page in batch["pages"]:
                     if page["status"] in {"pending", "polling", "timeout"}:
-                        self._update(page["id"], status="timeout" if page["job_id"] else "failed",
-                                     error="无法初始化云客户端，请检查服务器密钥及 SDK 配置。")
+                        self._update(page["id"], status="timeout" if page["job_id"] else "failed", error=hint)
                 return
             # 提交在本线程按限流串行；轮询交给线程池，与后续提交重叠进行。
             with ThreadPoolExecutor(MAX_PARALLEL_POLLS, thread_name_prefix="轮询") as pool:
