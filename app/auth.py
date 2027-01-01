@@ -28,7 +28,7 @@ PASSWORD_ROUTES = {"/api/auth/me", "/api/auth/change-password", "/api/auth/passw
 # 个人 API Token：最小权限 scope 与可访问的路径前缀
 TOKEN_SCOPES = ("grading:read", "grading:write", "report:read")
 TOKEN_PATH_PREFIXES = ("/api/batches", "/api/pages", "/api/classes", "/api/students", "/api/papers", "/api/materials",
-                         "/api/knowledge", "/api/usage", "/api/grading/options", "/api/v1/")
+                         "/api/knowledge", "/api/usage", "/api/grading/options", "/api/v1/", "/mcp")
 TOKEN_RATE_LIMIT = 600          # 每个 Token 5 分钟内的请求数
 TOKEN_RATE_WINDOW = 300
 TOKEN_MAX_TTL = 365 * 86400
@@ -44,6 +44,8 @@ def required_scope(method: str, path: str) -> str:
         if path.startswith("/api/v1/") and ("/result" in path or "/schema" in path):
             return "report:read"
         return "grading:read"
+    if path.rstrip("/").startswith("/mcp"):
+        return "grading:read"  # MCP：连接门槛是读权限，各 Tool 内部再按 scope 细分
     return "grading:write"
 
 

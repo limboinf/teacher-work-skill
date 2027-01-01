@@ -102,14 +102,21 @@ export function WebhooksPanel() {
           <Plus /> 登记 Webhook
         </Button>
       </div>
-      <a
-        href='/api/docs'
-        target='_blank'
-        rel='noreferrer'
-        className='inline-flex items-center gap-1 text-sm text-primary underline'
-      >
-        <ExternalLink className='size-4' /> 开放 API 文档（/api/v1）
-      </a>
+      <div className='flex flex-wrap gap-4 text-sm'>
+        <a
+          href='/api/docs'
+          target='_blank'
+          rel='noreferrer'
+          className='inline-flex items-center gap-1 text-primary underline'
+        >
+          <ExternalLink className='size-4' /> 开放 API 文档（/api/v1）
+        </a>
+        <span className='inline-flex items-center gap-1 text-muted-foreground'>
+          MCP 入口：
+          <code className='rounded bg-muted px-1 font-mono text-xs'>/mcp</code>
+          （Streamable HTTP，同一个 Token；接入示例见 docs/MCP接入.md）
+        </span>
+      </div>
 
       {created && (
         <div className='space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm dark:border-amber-700 dark:bg-amber-950/30'>

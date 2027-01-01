@@ -62,7 +62,7 @@ curl -H "Authorization: Bearer twt_xxxx_xxx" -F subject=math -F grade=g7 -F file
 | `grading:write` | 创建批次、补传页面、重试、保存复核/批语/作文评分、重命名与删除批次；班级与名单维护、页面绑定学生；答案模板维护、答卷归组、绑定模板、预览与发布判分；生成沟通草稿 / 讲评课教案、资料增删改 |
 | `report:read` | 学情报告（JSON/HTML/Markdown）、整批留痕图 ZIP、整班打印 PDF、按学生导出批注图、错题本（HTML/PDF）；个人资料读取、知识点树、用量与额度 |
 
-Token 只能访问 `/api/v1/*`（推荐，稳定契约）以及 `/api/batches*`、`/api/pages*`、`/api/classes*`、`/api/students*`、`/api/papers*`、`/api/materials*`、`/api/knowledge*`、`/api/usage`、`/api/grading/options`，账号与管理接口一律 403；权限按接口自动判定（写操作要 `grading:write`，报告/导出要 `report:read`）。每个 Token 独立限频（5 分钟 600 次，超限 429 并带 `Retry-After`），每次调用写入审计（接口、状态码、耗时、本次提交页数），设置页可查最近记录。多租户隔离与浏览器会话一致：Token 只能操作所属老师自己的批次。
+Token 只能访问 `/api/v1/*`（推荐，稳定契约）、MCP 端点 `/mcp` 以及 `/api/batches*`、`/api/pages*`、`/api/classes*`、`/api/students*`、`/api/papers*`、`/api/materials*`、`/api/knowledge*`、`/api/usage`、`/api/grading/options`，账号与管理接口一律 403；权限按接口自动判定（写操作要 `grading:write`，报告/导出要 `report:read`）。每个 Token 独立限频（5 分钟 600 次，超限 429 并带 `Retry-After`），每次调用写入审计（接口、状态码、耗时、本次提交页数），设置页可查最近记录。多租户隔离与浏览器会话一致：Token 只能操作所属老师自己的批次。
 
 本地后端测试依赖：`pip install -r requirements-dev.txt`；运行 `.venv/bin/python -m unittest discover -s tests`。
 
@@ -126,6 +126,14 @@ def verify(secret: str, header: str, body: bytes, tolerance: int = 300) -> bool:
 ```
 
 单次超时 10 秒；非 2xx 或异常按 1m / 5m / 30m / 2h / 12h 重试，最多 6 次后放弃；同一（端点、事件、批次）只投递一次。密钥只在登记时返回一次；设置页「账号安全 → Webhook 回调」可看投递记录并手动重试。
+
+## MCP Server（Codex / Claude / WorkBuddy 直接接入）
+
+同一套能力做成标准 MCP Tools / Resources：提交批改、查批次与单页进度、取结构化结果与错题、生成学情/讲评摘要、重试失败页、查班级学情、检索资料库、生成讲评课教案与家校通报草稿。
+
+- **Streamable HTTP**：`POST https://你的域名/mcp`，用个人 Token（`Authorization: Bearer twt_…`），Tool 内按 Scope 细分权限。
+- **stdio**：`python -m app.mcp_stdio`，本地直连数据目录，身份用 `TEACHER_MCP_SCHOOL_ID / TEACHER_MCP_OWNER_USER_ID` 指定。
+- 客户端配置（Claude Code、Codex、WorkBuddy / 通用 mcpServers JSON）、Tool 与 Resource 清单见 [docs/MCP接入.md](docs/MCP接入.md)。
 
 ## 延伸闭环：家校沟通、讲评备课、资料沉淀与额度
 
@@ -257,4 +265,4 @@ app/homework_marker.py
 
 部署会重启 API；检查运行任务与重启之间仍存在短暂竞态，建议在无人提交任务时操作。若流程失败，请先查看 Actions 日志及服务器容器状态，确认前后端版本后再重新部署。
 
-Nginx 配置（`deploy/nginx.conf`）由服务器手动安装到 `/etc/nginx/conf.d/teacher.conf`，部署脚本不会覆盖它。启用个人 API Token 前，需要把新版配置同步到服务器并 `nginx -s reload`：`/api/` 的 location 必须保留 `Authorization` 头（旧版会清空，导致 Bearer Token 永远到不了后端），OSS 的 location 仍应清空。
+Nginx 配置（`deploy/nginx.conf`）由服务器手动安装到 `/etc/nginx/conf.d/teacher.conf`，部署脚本不会覆盖它。启用个人 API Token 前，需要把新版配置同步到服务器并 `nginx -s reload`：`/api/` 的 location 必须保留 `Authorization` 头（旧版会清空，导致 Bearer Token 永远到不了后端），OSS 的 location 仍应清空。启用 MCP 时还要同步新增的 `location = /mcp`（直连后端、同样保留 `Authorization`），并在服务器环境里设置 `TEACHER_PUBLIC_ORIGIN=https://你的域名`（或 `TEACHER_MCP_ALLOWED_HOSTS=你的域名`），否则 MCP 会因 Host 不在白名单返回 421。

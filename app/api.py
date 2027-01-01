@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from contextlib import asynccontextmanager
 import json
 from datetime import datetime
 import os
@@ -31,8 +32,10 @@ from .knowledge_tree import match_labels, stage_of_grade
 from .knowledge_tree import tree as knowledge_tree
 from .materials import KINDS as MATERIAL_KINDS
 from .materials import MaterialStore
-from .teaching import NOTICE_STYLES, class_notice, llm_available, polish, review_lesson_plan, student_message
+from .teaching import (NOTICE_STYLES, batch_progress_and_praise, class_notice, llm_available, polish, review_lesson_plan,
+                       student_message)
 from .usage import QuotaExceeded, UsageService, current_month
+from .mcp_server import build_mcp, current_identity as mcp_identity
 from .openapi_v1 import create_v1_router
 from .webhooks import WebhookService
 from .paper_templates import TemplateStore, parse_answer_text, template_from_results
@@ -50,20 +53,55 @@ usage = UsageService(service.db_path)
 webhooks = WebhookService(service.db_path)
 # 批次结束时（全部页面到终态）投递 Webhook；hook 内部异常不影响批改 worker
 service.batch_hooks.append(webhooks.on_batch_finished)
-app = FastAPI(title="批改台 API", version="2.0",
+mcp = build_mcp(service, roster, materials, usage)
+mcp_app = mcp.streamable_http_app()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    # MCP Streamable HTTP 的会话管理器要随服务启停
+    async with mcp.session_manager.run():
+        yield
+
+
+app = FastAPI(title="批改台 API", version="2.0", lifespan=lifespan,
              docs_url="/api/docs", openapi_url="/api/openapi.json",
              description="作业批改台。`/api/v1/*` 是面向外部集成的稳定契约（创建批次、查状态、拉结果与错题汇总、下载留痕图、Webhook），"
-                         "用个人 Token（Authorization: Bearer twt_…）访问；其余 `/api/*` 供 Web 前端使用，不承诺兼容。")
+                         "用个人 Token（Authorization: Bearer twt_…）访问；`/mcp` 是 MCP Streamable HTTP 入口（同一套 Token）。"
+                         "其余 `/api/*` 供 Web 前端使用，不承诺兼容。")
 app.state.auth = AuthService(service.db_path,
                              cookie_secure=os.environ.get("TEACHER_INSECURE_LOCAL_COOKIE") != "1",
                              public_origin=os.environ.get("TEACHER_PUBLIC_ORIGIN"))
 app.include_router(create_auth_router(app.state.auth))
 app.include_router(create_v1_router(service, webhooks, usage))
+app.mount("/mcp", mcp_app)
+
+
+def _mcp_error(status: int, message: str) -> Response:
+    return Response(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32001, "message": message}}, ensure_ascii=False),
+                    status_code=status, media_type="application/json",
+                    headers={"WWW-Authenticate": "Bearer"} if status == 401 else None)
 
 
 @app.middleware("http")
 async def private_api_responses(request: Request, call_next):
     started = time.perf_counter()
+    if request.url.path.rstrip("/") == "/mcp":
+        # MCP Streamable HTTP：无状态、只收 POST；鉴权沿用个人 Token（或浏览器会话），Tool 内再按 scope 细分
+        try:
+            identity = app.state.auth.require_identity(request)
+        except HTTPException as error:
+            return _mcp_error(error.status_code, error.detail if error.status_code != 401 else
+                              "未授权：请在 MCP 客户端配置 Authorization: Bearer <个人 API Token>")
+        if request.method in ("GET", "PUT", "PATCH"):
+            return _mcp_error(405, "此 MCP 服务为无状态模式，只接受 POST 请求")
+        if request.method == "DELETE":
+            return Response(status_code=200)
+        token = mcp_identity.set(identity)
+        try:
+            return await call_next(request)
+        finally:
+            mcp_identity.reset(token)
     response = await call_next(request)
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "private, no-store"
@@ -1031,33 +1069,13 @@ def _polished(text: str, body: DraftBody | LessonPlanBody, kind: str) -> tuple[s
         raise HTTPException(400, str(error)) from None
 
 
-def _batch_progress_and_praise(batch_id: str, batch: dict, identity: Identity) -> tuple[dict | None, int | None, list[str], list[str]]:
-    progress = None
-    if batch.get("class_id"):
-        progress = _key_or_404(roster.collection_progress, batch_id, school_id=identity.school_id, owner_user_id=identity.user_id)
-    pages = {p["id"]: p for p in batch.get("pages") or []}
-    praise = []
-    combined = service.combined_result(batch_id)
-    by_student: dict[str, list[bool]] = {}
-    for page in combined.get("pages") or []:
-        student_id = (pages.get(page.get("page_id")) or {}).get("student_id")
-        if not student_id:
-            continue
-        for question in page.get("questions") or []:
-            for answer in question.get("answers") or []:
-                if answer.get("is_correct") is not None:
-                    by_student.setdefault(student_id, []).append(answer["is_correct"] is True)
-    names = roster.display_names(by_student) if by_student else {}
-    praise = sorted(names[sid] for sid, states in by_student.items() if states and all(states))
-    return progress, (len(progress["submitted"]) if progress else None), ([s["display_name"] for s in progress["missing"]] if progress else []), praise
-
-
 @app.post("/api/batches/{batch_id}/communication/notice")
 def batch_notice(batch_id: str, body: DraftBody, identity: Identity = Depends(teacher_identity)):
     """班级通报草稿：只生成、自动沉淀到「我的资料」，由老师复制后自行发送。"""
     batch = _batch_or_404(batch_id, identity)
     report = service.batch_report(batch_id)
-    progress, submitted, missing, praise = _batch_progress_and_praise(batch_id, batch, identity)
+    progress, submitted, missing, praise = batch_progress_and_praise(
+        service, roster, batch, school_id=identity.school_id, owner_user_id=identity.user_id)
     draft = class_notice(batch, report, style=body.style, submitted=submitted, missing=missing, praise=praise,
                          include_praise=body.include_praise, include_missing_names=body.include_missing_names)
     text, polished = _polished(draft["text"], body, "班级通报")

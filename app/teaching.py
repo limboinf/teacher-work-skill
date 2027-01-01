@@ -206,3 +206,28 @@ def polish(text: str, *, kind: str, instructions: str = "") -> str:
     if not out:
         raise ValueError("LLM 没有返回润色结果")
     return out
+
+
+# ---------- 班级通报所需的完成情况 / 表扬名单 ----------
+
+def batch_progress_and_praise(service, roster, batch: dict, *, school_id: str | None, owner_user_id: str | None
+                              ) -> tuple[dict | None, int | None, list[str], list[str]]:
+    """返回 (收集进度, 已交人数, 未交名单, 全对名单)。批次没绑班级时只有全对名单（按页面绑定的学生）。"""
+    progress = None
+    if batch.get("class_id"):
+        progress = roster.collection_progress(batch["id"], school_id=school_id, owner_user_id=owner_user_id)
+    pages = {p["id"]: p for p in batch.get("pages") or []}
+    by_student: dict[str, list[bool]] = {}
+    for page in service.combined_result(batch["id"]).get("pages") or []:
+        student_id = (pages.get(page.get("page_id")) or {}).get("student_id")
+        if not student_id:
+            continue
+        for question in page.get("questions") or []:
+            for answer in question.get("answers") or []:
+                if answer.get("is_correct") is not None:
+                    by_student.setdefault(student_id, []).append(answer["is_correct"] is True)
+    names = roster.display_names(by_student) if by_student else {}
+    praise = sorted(names[sid] for sid, states in by_student.items() if states and all(states))
+    submitted = len(progress["submitted"]) if progress else None
+    missing = [s["display_name"] for s in progress["missing"]] if progress else []
+    return progress, submitted, missing, praise
