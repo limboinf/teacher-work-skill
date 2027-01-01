@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, FileDown, Loader2 } from 'lucide-react'
+import { ArrowLeft, FileDown, Loader2, MessageSquareText } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/table'
 import { PageLayout } from '@/components/layout/page-layout'
 import { gradingApi } from '../api'
+import { DraftDialog } from '../drafts'
 import { RichText } from '../editor/rich-text'
 import {
   downloadUrl,
@@ -63,6 +64,17 @@ export function StudentProfilePage({ studentId }: { studentId: string }) {
               >
                 <FileDown /> 错题本 PDF
               </Button>
+              {
+                <DraftDialog
+                  kind='message'
+                  studentId={student.id}
+                  trigger={
+                    <Button variant='outline'>
+                      <MessageSquareText /> 沟通草稿
+                    </Button>
+                  }
+                />
+              }
             </>
           )}
         </>

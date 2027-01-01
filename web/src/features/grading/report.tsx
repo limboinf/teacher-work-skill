@@ -3,9 +3,11 @@ import { Link } from '@tanstack/react-router'
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Download,
   FileDown,
   Loader2,
+  MessageSquareText,
   Printer,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -23,6 +25,7 @@ import {
   gradingApi,
   gradingKey,
 } from './api'
+import { DraftDialog } from './drafts'
 import { RichText } from './editor/rich-text'
 import { useFocusMode } from './use-focus-mode'
 
@@ -108,6 +111,28 @@ export function BatchReport({ batchId }: { batchId: string }) {
           <Button size='sm' variant='outline' onClick={() => window.print()}>
             <Printer /> 打印本页
           </Button>
+          {data && (
+            <>
+              <DraftDialog
+                kind='lessonPlan'
+                batchId={batchId}
+                trigger={
+                  <Button size='sm' variant='outline'>
+                    <BookOpen /> 讲评课教案
+                  </Button>
+                }
+              />
+              <DraftDialog
+                kind='notice'
+                batchId={batchId}
+                trigger={
+                  <Button size='sm' variant='outline'>
+                    <MessageSquareText /> 家校通报
+                  </Button>
+                }
+              />
+            </>
+          )}
           <ThemeSwitch />
           <ConfigDrawer />
           <ProfileDropdown />

@@ -22,8 +22,10 @@ import { Route as errors401RouteImport } from './routes/(errors)/401'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
 import { Route as AuthenticatedPapersIndexRouteImport } from './routes/_authenticated/papers/index'
+import { Route as AuthenticatedLibraryIndexRouteImport } from './routes/_authenticated/library/index'
 import { Route as AuthenticatedGradingIndexRouteImport } from './routes/_authenticated/grading/index'
 import { Route as AuthenticatedClassesIndexRouteImport } from './routes/_authenticated/classes/index'
+import { Route as AuthenticatedSettingsUsageRouteImport } from './routes/_authenticated/settings/usage'
 import { Route as AuthenticatedSettingsSecurityRouteImport } from './routes/_authenticated/settings/security'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
 import { Route as AuthenticatedPapersPaperIdRouteImport } from './routes/_authenticated/papers/$paperId'
@@ -100,6 +102,12 @@ const AuthenticatedPapersIndexRoute =
     path: '/papers/',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedLibraryIndexRoute =
+  AuthenticatedLibraryIndexRouteImport.update({
+    id: '/library/',
+    path: '/library/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedGradingIndexRoute =
   AuthenticatedGradingIndexRouteImport.update({
     id: '/grading/',
@@ -111,6 +119,12 @@ const AuthenticatedClassesIndexRoute =
     id: '/classes/',
     path: '/classes/',
     getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedSettingsUsageRoute =
+  AuthenticatedSettingsUsageRouteImport.update({
+    id: '/usage',
+    path: '/usage',
+    getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
 const AuthenticatedSettingsSecurityRoute =
   AuthenticatedSettingsSecurityRouteImport.update({
@@ -178,8 +192,10 @@ export interface FileRoutesByFullPath {
   '/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
+  '/settings/usage': typeof AuthenticatedSettingsUsageRoute
   '/classes/': typeof AuthenticatedClassesIndexRoute
   '/grading/': typeof AuthenticatedGradingIndexRoute
+  '/library/': typeof AuthenticatedLibraryIndexRoute
   '/papers/': typeof AuthenticatedPapersIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/classes/students/$studentId': typeof AuthenticatedClassesStudentsStudentIdRoute
@@ -201,8 +217,10 @@ export interface FileRoutesByTo {
   '/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
+  '/settings/usage': typeof AuthenticatedSettingsUsageRoute
   '/classes': typeof AuthenticatedClassesIndexRoute
   '/grading': typeof AuthenticatedGradingIndexRoute
+  '/library': typeof AuthenticatedLibraryIndexRoute
   '/papers': typeof AuthenticatedPapersIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/classes/students/$studentId': typeof AuthenticatedClassesStudentsStudentIdRoute
@@ -227,8 +245,10 @@ export interface FileRoutesById {
   '/_authenticated/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/security': typeof AuthenticatedSettingsSecurityRoute
+  '/_authenticated/settings/usage': typeof AuthenticatedSettingsUsageRoute
   '/_authenticated/classes/': typeof AuthenticatedClassesIndexRoute
   '/_authenticated/grading/': typeof AuthenticatedGradingIndexRoute
+  '/_authenticated/library/': typeof AuthenticatedLibraryIndexRoute
   '/_authenticated/papers/': typeof AuthenticatedPapersIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/classes/students/$studentId': typeof AuthenticatedClassesStudentsStudentIdRoute
@@ -253,8 +273,10 @@ export interface FileRouteTypes {
     | '/papers/$paperId'
     | '/settings/appearance'
     | '/settings/security'
+    | '/settings/usage'
     | '/classes/'
     | '/grading/'
+    | '/library/'
     | '/papers/'
     | '/settings/'
     | '/classes/students/$studentId'
@@ -276,8 +298,10 @@ export interface FileRouteTypes {
     | '/papers/$paperId'
     | '/settings/appearance'
     | '/settings/security'
+    | '/settings/usage'
     | '/classes'
     | '/grading'
+    | '/library'
     | '/papers'
     | '/settings'
     | '/classes/students/$studentId'
@@ -301,8 +325,10 @@ export interface FileRouteTypes {
     | '/_authenticated/papers/$paperId'
     | '/_authenticated/settings/appearance'
     | '/_authenticated/settings/security'
+    | '/_authenticated/settings/usage'
     | '/_authenticated/classes/'
     | '/_authenticated/grading/'
+    | '/_authenticated/library/'
     | '/_authenticated/papers/'
     | '/_authenticated/settings/'
     | '/_authenticated/classes/students/$studentId'
@@ -413,6 +439,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPapersIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/library/': {
+      id: '/_authenticated/library/'
+      path: '/library'
+      fullPath: '/library/'
+      preLoaderRoute: typeof AuthenticatedLibraryIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/grading/': {
       id: '/_authenticated/grading/'
       path: '/grading'
@@ -426,6 +459,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/classes/'
       preLoaderRoute: typeof AuthenticatedClassesIndexRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/settings/usage': {
+      id: '/_authenticated/settings/usage'
+      path: '/usage'
+      fullPath: '/settings/usage'
+      preLoaderRoute: typeof AuthenticatedSettingsUsageRouteImport
+      parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
     '/_authenticated/settings/security': {
       id: '/_authenticated/settings/security'
@@ -489,6 +529,7 @@ declare module '@tanstack/react-router' {
 interface AuthenticatedSettingsRouteRouteChildren {
   AuthenticatedSettingsAppearanceRoute: typeof AuthenticatedSettingsAppearanceRoute
   AuthenticatedSettingsSecurityRoute: typeof AuthenticatedSettingsSecurityRoute
+  AuthenticatedSettingsUsageRoute: typeof AuthenticatedSettingsUsageRoute
   AuthenticatedSettingsIndexRoute: typeof AuthenticatedSettingsIndexRoute
 }
 
@@ -496,6 +537,7 @@ const AuthenticatedSettingsRouteRouteChildren: AuthenticatedSettingsRouteRouteCh
   {
     AuthenticatedSettingsAppearanceRoute: AuthenticatedSettingsAppearanceRoute,
     AuthenticatedSettingsSecurityRoute: AuthenticatedSettingsSecurityRoute,
+    AuthenticatedSettingsUsageRoute: AuthenticatedSettingsUsageRoute,
     AuthenticatedSettingsIndexRoute: AuthenticatedSettingsIndexRoute,
   }
 
@@ -529,6 +571,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedPapersPaperIdRoute: typeof AuthenticatedPapersPaperIdRoute
   AuthenticatedClassesIndexRoute: typeof AuthenticatedClassesIndexRoute
   AuthenticatedGradingIndexRoute: typeof AuthenticatedGradingIndexRoute
+  AuthenticatedLibraryIndexRoute: typeof AuthenticatedLibraryIndexRoute
   AuthenticatedPapersIndexRoute: typeof AuthenticatedPapersIndexRoute
   AuthenticatedClassesStudentsStudentIdRoute: typeof AuthenticatedClassesStudentsStudentIdRoute
 }
@@ -544,6 +587,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedPapersPaperIdRoute: AuthenticatedPapersPaperIdRoute,
   AuthenticatedClassesIndexRoute: AuthenticatedClassesIndexRoute,
   AuthenticatedGradingIndexRoute: AuthenticatedGradingIndexRoute,
+  AuthenticatedLibraryIndexRoute: AuthenticatedLibraryIndexRoute,
   AuthenticatedPapersIndexRoute: AuthenticatedPapersIndexRoute,
   AuthenticatedClassesStudentsStudentIdRoute:
     AuthenticatedClassesStudentsStudentIdRoute,

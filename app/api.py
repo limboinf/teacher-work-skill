@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+from datetime import datetime
 import os
 from pathlib import Path
 import time
@@ -26,6 +27,12 @@ from .llm_review import reviewer_from_env
 from .report_exports import crop_image, export_marked_images, pdf_from_images, safe_name, zip_marked_images
 from .roster import RosterService, mistakes_html
 from .answer_key import AnswerKeyService
+from .knowledge_tree import match_labels, stage_of_grade
+from .knowledge_tree import tree as knowledge_tree
+from .materials import KINDS as MATERIAL_KINDS
+from .materials import MaterialStore
+from .teaching import NOTICE_STYLES, class_notice, llm_available, polish, review_lesson_plan, student_message
+from .usage import QuotaExceeded, UsageService, current_month
 from .paper_templates import TemplateStore, parse_answer_text, template_from_results
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -36,6 +43,8 @@ service = BatchService(DATA_ROOT, secondary_reviewer=reviewer_from_env())
 roster = RosterService(service.db_path, combined_result=service.combined_result, image_bytes=service.page_image_bytes)
 answer_keys = AnswerKeyService(service)
 templates = TemplateStore(service.db_path)
+materials = MaterialStore(service.db_path)
+usage = UsageService(service.db_path)
 app = FastAPI(title="批改台 API")
 app.state.auth = AuthService(service.db_path,
                              cookie_secure=os.environ.get("TEACHER_INSECURE_LOCAL_COOKIE") != "1",
@@ -106,7 +115,7 @@ def _describe_batches(batches: list[dict], identity: Identity) -> list[dict]:
 
 @app.get("/api/grading/options")
 def grading_options(identity: Identity = Depends(teacher_identity)):
-    return list_grading_options()
+    return {**list_grading_options(), "draft_styles": NOTICE_STYLES, "llm_available": llm_available()}
 
 
 @app.get("/api/batches")
@@ -144,6 +153,7 @@ async def create_batch(
 ):
     uploads = [(f.filename or "image", await f.read()) for f in files]
     request.state.pages_submitted = len(uploads)
+    _ensure_quota(len(uploads), identity)
     try:
         batch_id = service.create_batch(
             title,
@@ -222,6 +232,14 @@ def start_batch(batch_id: str, identity: Identity = Depends(teacher_identity)):
     return {"running": service.enqueue(batch_id)}
 
 
+def _ensure_quota(pages: int, identity: Identity) -> None:
+    """月限额只拦截新上传，不中断进行中的批改。"""
+    try:
+        usage.ensure_capacity(school_id=identity.school_id, owner_user_id=identity.user_id, additional_pages=pages)
+    except QuotaExceeded as error:
+        raise HTTPException(402, str(error)) from None
+
+
 def _owned_error(error: ValueError) -> HTTPException:
     message = str(error)
     status = 409 if "正在批改" in message else 404 if "不存在" in message else 400
@@ -256,6 +274,7 @@ async def append_pages(batch_id: str, request: Request, files: list[UploadFile] 
                        identity: Identity = Depends(teacher_identity)):
     uploads = [(f.filename or "image", await f.read()) for f in files]
     request.state.pages_submitted = len(uploads)
+    _ensure_quota(len(uploads), identity)
     try:
         page_ids = service.add_pages(batch_id, uploads, school_id=identity.school_id,
                                      owner_user_id=identity.user_id)
@@ -895,3 +914,209 @@ def current_answer_key(batch_id: str, identity: Identity = Depends(teacher_ident
     _batch_or_404(batch_id, identity, read_only=True)
     snapshot = answer_keys.current_snapshot(batch_id)
     return {"snapshot": snapshot}
+
+
+# ---------- 延伸闭环：知识点树、家校沟通草稿、讲评课教案、个人资料、用量与额度 ----------
+
+class MaterialBody(BaseModel):
+    kind: str
+    title: str
+    body: str
+    source_batch_id: str | None = None
+    meta: dict | None = None
+
+
+class MaterialPatch(BaseModel):
+    title: str | None = None
+    body: str | None = None
+
+
+class DraftBody(BaseModel):
+    style: str = "warm"
+    include_praise: bool = True
+    include_missing_names: bool = False
+    polish: bool = False
+    instructions: str = ""
+
+
+class LessonPlanBody(BaseModel):
+    duration: int = 40
+    polish: bool = False
+    instructions: str = ""
+
+
+class MatchBody(BaseModel):
+    subject: str
+    grade: str | None = None
+    labels: list[str]
+
+
+class QuotaBody(BaseModel):
+    scope: str
+    id: str
+    monthly_pages: int | None = None
+
+
+@app.get("/api/knowledge/tree")
+def get_knowledge_tree(subject: str, grade: str | None = None, identity: Identity = Depends(get_current_identity)):
+    if subject not in ("math", "chinese", "english"):
+        raise HTTPException(400, "subject 仅支持 math、chinese、english")
+    stage = stage_of_grade(grade)
+    return {"subject": subject, "grade": grade, "stage": stage, "nodes": knowledge_tree(subject, stage),
+            "llm_available": llm_available()}
+
+
+@app.post("/api/knowledge/match")
+def match_knowledge(body: MatchBody, identity: Identity = Depends(get_current_identity)):
+    """把自由文本知识点对到预置树；对不上的返回 None（保留原文）。"""
+    return {"matches": match_labels(body.labels, body.subject, stage_of_grade(body.grade))}
+
+
+def _materials_scope(identity: Identity, *, read_only: bool = False):
+    school_id = None if identity.role == "platform_admin" else identity.school_id
+    owner = None if identity.role in ("platform_admin", "school_admin") and read_only else identity.user_id
+    return {"school_id": school_id, "owner_user_id": owner, "read_only": read_only}
+
+
+@app.get("/api/materials")
+def list_materials(kind: str | None = None, q: str | None = None, batch_id: str | None = None,
+                   all: bool = False, identity: Identity = Depends(get_current_identity)):
+    scope = _materials_scope(identity, read_only=all)
+    return materials.list(kind=kind, q=q, source_batch_id=batch_id, **scope)
+
+
+@app.post("/api/materials")
+def create_material(body: MaterialBody, identity: Identity = Depends(get_current_identity)):
+    if body.source_batch_id:
+        _batch_or_404(body.source_batch_id, identity)
+    try:
+        return materials.create(body.kind, body.title, body.body, source_batch_id=body.source_batch_id, meta=body.meta,
+                                school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get("/api/materials/{material_id}")
+def get_material(material_id: str, identity: Identity = Depends(get_current_identity)):
+    return _key_or_404(materials.get, material_id, **_materials_scope(identity, read_only=True))
+
+
+@app.patch("/api/materials/{material_id}")
+def update_material(material_id: str, body: MaterialPatch, identity: Identity = Depends(get_current_identity)):
+    return _key_or_404(materials.update, material_id, title=body.title, body=body.body,
+                       school_id=identity.school_id, owner_user_id=identity.user_id)
+
+
+@app.delete("/api/materials/{material_id}")
+def delete_material(material_id: str, identity: Identity = Depends(get_current_identity)):
+    _key_or_404(materials.delete, material_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    return {"ok": True}
+
+
+def _polished(text: str, body: DraftBody | LessonPlanBody, kind: str) -> tuple[str, bool]:
+    if not body.polish:
+        return text, False
+    try:
+        return polish(text, kind=kind, instructions=body.instructions), True
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+def _batch_progress_and_praise(batch_id: str, batch: dict, identity: Identity) -> tuple[dict | None, int | None, list[str], list[str]]:
+    progress = None
+    if batch.get("class_id"):
+        progress = _key_or_404(roster.collection_progress, batch_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    pages = {p["id"]: p for p in batch.get("pages") or []}
+    praise = []
+    combined = service.combined_result(batch_id)
+    by_student: dict[str, list[bool]] = {}
+    for page in combined.get("pages") or []:
+        student_id = (pages.get(page.get("page_id")) or {}).get("student_id")
+        if not student_id:
+            continue
+        for question in page.get("questions") or []:
+            for answer in question.get("answers") or []:
+                if answer.get("is_correct") is not None:
+                    by_student.setdefault(student_id, []).append(answer["is_correct"] is True)
+    names = roster.display_names(by_student) if by_student else {}
+    praise = sorted(names[sid] for sid, states in by_student.items() if states and all(states))
+    return progress, (len(progress["submitted"]) if progress else None), ([s["display_name"] for s in progress["missing"]] if progress else []), praise
+
+
+@app.post("/api/batches/{batch_id}/communication/notice")
+def batch_notice(batch_id: str, body: DraftBody, identity: Identity = Depends(teacher_identity)):
+    """班级通报草稿：只生成、自动沉淀到「我的资料」，由老师复制后自行发送。"""
+    batch = _batch_or_404(batch_id, identity)
+    report = service.batch_report(batch_id)
+    progress, submitted, missing, praise = _batch_progress_and_praise(batch_id, batch, identity)
+    draft = class_notice(batch, report, style=body.style, submitted=submitted, missing=missing, praise=praise,
+                         include_praise=body.include_praise, include_missing_names=body.include_missing_names)
+    text, polished = _polished(draft["text"], body, "班级通报")
+    material = materials.create("notice", draft["title"], text, source_batch_id=batch_id, school_id=identity.school_id,
+                                owner_user_id=identity.user_id, meta={"style": body.style, "polished": polished,
+                                                                       "weak_points": draft["weak_points"]})
+    return {**draft, "text": text, "polished": polished, "material_id": material["id"]}
+
+
+@app.post("/api/students/{student_id}/communication/message")
+def student_communication(student_id: str, body: DraftBody, identity: Identity = Depends(teacher_identity)):
+    """个别沟通草稿：只引用该学生自己的作答证据。"""
+    profile = _key_or_404(roster.student_profile, student_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    draft = student_message(profile, style=body.style, teacher_name=identity.name)
+    text, polished = _polished(draft["text"], body, "个别沟通")
+    material = materials.create("message", draft["title"], text, school_id=identity.school_id, owner_user_id=identity.user_id,
+                                meta={"style": body.style, "polished": polished, "student_id": student_id, "weak_points": draft["weak_points"]})
+    return {**draft, "text": text, "polished": polished, "material_id": material["id"]}
+
+
+@app.post("/api/batches/{batch_id}/lesson-plan")
+def batch_lesson_plan(batch_id: str, body: LessonPlanBody, identity: Identity = Depends(teacher_identity)):
+    """讲评课教案草稿：基于讲评清单与知识点树，自动沉淀到「我的资料」。"""
+    batch = _batch_or_404(batch_id, identity)
+    report = service.batch_report(batch_id)
+    try:
+        draft = review_lesson_plan(batch, report, duration=body.duration)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    text, polished = _polished(draft["text"], body, "讲评课教案")
+    tree = match_labels(draft["knowledge_points"], batch.get("subject") or "math", stage_of_grade(batch.get("grade")))
+    material = materials.create("lesson_plan", draft["title"], text, source_batch_id=batch_id, school_id=identity.school_id,
+                                owner_user_id=identity.user_id,
+                                meta={"duration": body.duration, "polished": polished, "knowledge_points": draft["knowledge_points"],
+                                      "tree": tree})
+    return {**draft, "text": text, "polished": polished, "tree": tree, "material_id": material["id"]}
+
+
+@app.get("/api/usage")
+def get_usage(month: str | None = None, identity: Identity = Depends(get_current_identity)):
+    """本月用量与额度：老师看自己；学校管理员/平台管理员看全校（按老师拆分）。"""
+    month = month or current_month()
+    try:
+        datetime.strptime(month, "%Y-%m")
+    except ValueError:
+        raise HTTPException(400, "month 格式应为 YYYY-MM") from None
+    if identity.role == "teacher":
+        summary = usage.summary(school_id=identity.school_id, owner_user_id=identity.user_id, month=month)
+    else:
+        names = {u["id"]: u.get("display_name") or u.get("username") for u in app.state.auth.list_users(identity)}
+        summary = usage.summary(school_id=None if identity.role == "platform_admin" else identity.school_id,
+                                owner_user_id=None, month=month, names=names)
+    summary["school_quota"] = usage.summary(school_id=identity.school_id, owner_user_id=None, month=month)["quota"] if identity.school_id else None
+    summary["llm_available"] = llm_available()
+    return summary
+
+
+@app.put("/api/admin/quota")
+def set_quota(body: QuotaBody, identity: Identity = Depends(get_current_identity)):
+    """月限额：平台管理员可设任何学校/老师；学校管理员只能设本校与本校老师；老师无权。"""
+    if identity.role == "teacher":
+        raise HTTPException(403, "只有管理员可以调整限额")
+    if identity.role == "school_admin":
+        allowed = {identity.school_id} if body.scope == "school" else {
+            u["id"] for u in app.state.auth.list_users(identity)}
+        if body.id not in allowed:
+            raise HTTPException(404, "对象不存在")
+    try:
+        return usage.set_quota(scope=body.scope, target_id=body.id, monthly_pages=body.monthly_pages, updated_by=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None

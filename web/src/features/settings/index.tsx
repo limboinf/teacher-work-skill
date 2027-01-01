@@ -1,5 +1,5 @@
 import { Outlet } from '@tanstack/react-router'
-import { KeyRound, Palette, UserCog } from 'lucide-react'
+import { Gauge, KeyRound, Palette, UserCog } from 'lucide-react'
 import { Separator } from '@/components/ui/separator'
 import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
@@ -25,6 +25,11 @@ const sidebarNavItems = [
     href: '/settings/appearance',
     icon: <Palette size={18} />,
   },
+  {
+    title: '用量与额度',
+    href: '/settings/usage',
+    icon: <Gauge size={18} />,
+  },
 ]
 
 export function Settings() {
@@ -44,7 +49,7 @@ export function Settings() {
             设置
           </h1>
           <p className='text-muted-foreground'>
-            管理个人资料、登录密码与界面外观。
+            管理个人资料、登录密码、界面外观与用量额度。
           </p>
         </div>
         <Separator className='my-4 lg:my-6' />
