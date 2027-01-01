@@ -127,14 +127,39 @@ class AnswerKeyService:
         return out
 
     def suggest_groups(self, batch_id: str) -> list[dict]:
-        """按文件名给归组建议：去掉页码后缀后相同的前缀归为一份答卷；重名文件不合并。"""
+        """优先按已绑定的学生归组（一人多页自动合并为一份答卷）；未绑定的页面回退按文件名前缀建议。"""
         pages = self.service.get_batch(batch_id)["pages"]
-        suggestions: dict[str, list[str]] = {}
+        student_ids = [p["student_id"] for p in pages if p.get("student_id")]
+        student_names: dict[str, str] = {}
+        if student_ids:
+            unique_ids = list(dict.fromkeys(student_ids))
+            with self._db() as db:
+                rows = db.execute(
+                    f"SELECT id, name, alias, student_no FROM students WHERE id IN ({','.join('?' * len(unique_ids))})",
+                    unique_ids,
+                ).fetchall()
+            for r in rows:
+                student_names[r["id"]] = (r["name"] or r["alias"] or r["student_no"] or "未命名").strip()
+
+        by_student: dict[str, list[str]] = {}
+        unbound_pages: list[dict] = []
         for page in pages:
+            sid = page.get("student_id")
+            if sid:
+                by_student.setdefault(sid, []).append(page["id"])
+            else:
+                unbound_pages.append(page)
+
+        groups: list[dict] = [
+            {"label": student_names.get(sid, f"学生 {i + 1}"), "page_ids": ids}
+            for i, (sid, ids) in enumerate(by_student.items())
+        ]
+
+        suggestions: dict[str, list[str]] = {}
+        for page in unbound_pages:
             stem = _page_stem(page["name"])
             suggestions.setdefault(stem, []).append(page["id"])
         # 一个前缀对应多页且页码后缀不重复 → 一份答卷多页；否则每页一份
-        groups = []
         for stem, ids in suggestions.items():
             if len(ids) == 1:
                 groups.append({"label": stem, "page_ids": ids})

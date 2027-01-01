@@ -86,7 +86,8 @@ function writeSavedPref(idKey: string, pref: SavedPref) {
   }
 }
 
-export function Grading() {
+export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
+  void initialClassId
   const navigate = useNavigate()
   const user = useAuthStore((s) => s.auth.user)
   const idKey = identityKey(user)

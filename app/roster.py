@@ -542,6 +542,169 @@ class RosterService:
             rows = db.execute(f"SELECT id, name FROM classes WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
         return {r["id"]: r["name"] for r in rows}
 
+    def class_summary_stats(self, class_ids) -> dict[str, dict]:
+        """批量查班级名与活跃学生数，供作业列表计算实交/缺交。"""
+        ids = list(dict.fromkeys(cid for cid in class_ids if cid))
+        if not ids:
+            return {}
+        with self._db() as db:
+            rows = db.execute(
+                f"""SELECT c.id, c.name,
+                    (SELECT COUNT(*) FROM students s WHERE s.class_id=c.id AND s.active=1) AS student_count
+                    FROM classes c WHERE c.id IN ({','.join('?' * len(ids))})""",
+                ids,
+            ).fetchall()
+        return {r["id"]: {"name": r["name"], "student_count": r["student_count"]} for r in rows}
+
+    def validate_class_students(self, class_id: str, student_ids: list[str | None] | None = None, *,
+                                school_id: str, owner_user_id: str) -> dict:
+        """校验班级与学生归属（供建批次前置绑班/绑人），返回班级记录。"""
+        with self._db() as db:
+            cls = _class(self._class_row(db, class_id, school_id, owner_user_id))
+            non_empty = list(dict.fromkeys(sid for sid in (student_ids or []) if sid))
+            if non_empty:
+                found = {
+                    r["id"]
+                    for r in db.execute(
+                        f"SELECT id FROM students WHERE class_id=? AND id IN ({','.join('?' * len(non_empty))})",
+                        (class_id, *non_empty),
+                    ).fetchall()
+                }
+                if len(found) != len(non_empty):
+                    raise ValueError("存在不属于该班级的学生")
+        return cls
+
+    def class_gradebook(self, class_id: str, *, school_id: str | None = None,
+                        owner_user_id: str | None = None, limit: int = 10) -> dict:
+        """班级作业台账：全班活跃学生 × 最近 N 次作业的提交状态、正确率、连续缺交与趋势。"""
+        limit = max(1, min(int(limit or 10), 30))
+        cls = self.get_class(class_id, school_id=school_id, owner_user_id=owner_user_id)
+        students = self.list_students(class_id, school_id=school_id, owner_user_id=owner_user_id)
+        recent_batches = self.class_batches(class_id, school_id=school_id, owner_user_id=owner_user_id)[:limit]
+        batch_ids = [b["id"] for b in recent_batches]
+
+        # 收集每个批次里每个学生交了哪些页
+        pages_by_batch_student: dict[str, dict[str, list[str]]] = {bid: defaultdict(list) for bid in batch_ids}
+        if batch_ids:
+            with self._db() as db:
+                page_rows = db.execute(
+                    f"""SELECT id, batch_id, student_id FROM pages
+                        WHERE batch_id IN ({','.join('?' * len(batch_ids))})
+                          AND student_id IS NOT NULL AND student_id != ''
+                        ORDER BY position""",
+                    batch_ids,
+                ).fetchall()
+            for r in page_rows:
+                pages_by_batch_student[r["batch_id"]][r["student_id"]].append(r["id"])
+
+        # 聚合每次作业每名学生的作答正确率（仅依赖 combined_result）
+        stats_by_batch_student: dict[str, dict[str, dict]] = {bid: {} for bid in batch_ids}
+        batch_totals: dict[str, dict] = {bid: {"answers": 0, "correct": 0.0, "wrong": 0} for bid in batch_ids}
+        if self._combined_result:
+            for batch in recent_batches:
+                bid = batch["id"]
+                try:
+                    result = self._combined_result(bid) or {}
+                except ValueError:
+                    continue
+                page_students = self._page_students(bid)
+                for page in result.get("pages") or []:
+                    sid = page_students.get(page.get("page_id"))
+                    if not sid or page.get("error") or page.get("status") in ("FAIL", "failed"):
+                        continue
+                    cell = stats_by_batch_student[bid].setdefault(sid, {"answers": 0, "correct": 0.0, "wrong": 0})
+                    for question in page.get("questions") or []:
+                        for answer in question.get("answers") or []:
+                            state = _verdict(answer)
+                            if state == "unknown":
+                                continue
+                            credit = _credit(state)
+                            cell["answers"] += 1
+                            cell["correct"] += credit
+                            batch_totals[bid]["answers"] += 1
+                            batch_totals[bid]["correct"] += credit
+                            if state != "correct":
+                                cell["wrong"] += 1
+                                batch_totals[bid]["wrong"] += 1
+
+        active_ids = {s["id"] for s in students}
+        batch_rows = []
+        for batch in recent_batches:
+            bid = batch["id"]
+            submitted_students = sum(1 for sid in pages_by_batch_student[bid] if sid in active_ids)
+            totals = batch_totals[bid]
+            batch_rows.append({
+                "id": bid,
+                "title": batch["title"],
+                "created_at": batch["created_at"],
+                "subject": batch.get("subject"),
+                "grade": batch.get("grade"),
+                "submitted_count": submitted_students,
+                "missing_count": max(0, len(students) - submitted_students),
+                "accuracy": _ratio(totals["correct"], totals["answers"]),
+            })
+
+        student_rows = []
+        for student in students:
+            sid = student["id"]
+            cells = {}
+            submitted_total = 0
+            missing_total = 0
+            missing_streak = 0
+            streak_broken = False
+            total_answers = 0
+            total_correct = 0.0
+            scored_series: list[float] = []
+            for batch in recent_batches:
+                bid = batch["id"]
+                page_ids = pages_by_batch_student[bid].get(sid, [])
+                if page_ids:
+                    submitted_total += 1
+                    streak_broken = True
+                    st = stats_by_batch_student[bid].get(sid, {"answers": 0, "correct": 0.0, "wrong": 0})
+                    acc = _ratio(st["correct"], st["answers"])
+                    total_answers += st["answers"]
+                    total_correct += st["correct"]
+                    if acc is not None:
+                        scored_series.append(acc)
+                    cells[bid] = {
+                        "status": "submitted",
+                        "page_ids": page_ids,
+                        "accuracy": acc,
+                        "wrong": st["wrong"],
+                        "answers": st["answers"],
+                    }
+                else:
+                    missing_total += 1
+                    if not streak_broken:
+                        missing_streak += 1
+                    cells[bid] = {
+                        "status": "missing",
+                        "page_ids": [],
+                        "accuracy": None,
+                        "wrong": 0,
+                        "answers": 0,
+                    }
+            # recent_batches 最新在前：scored_series[0] 是最近一次有判定的作业
+            delta = None
+            if len(scored_series) >= 2:
+                prev_avg = sum(scored_series[1:]) / len(scored_series[1:])
+                delta = round(scored_series[0] - prev_avg, 4)
+            student_rows.append({
+                "id": sid,
+                "display_name": student["display_name"],
+                "student_no": student["student_no"],
+                "seat": student["seat"],
+                "submitted_total": submitted_total,
+                "missing_total": missing_total,
+                "missing_streak": missing_streak,
+                "accuracy": _ratio(total_correct, total_answers),
+                "delta": delta,
+                "cells": cells,
+            })
+
+        return {"class": cls, "scope": SCOPE, "batches": batch_rows, "students": student_rows}
+
     def display_names(self, student_ids) -> dict[str, str]:
         ids = [sid for sid in student_ids if sid]
         if not ids:
@@ -669,7 +832,23 @@ class RosterService:
                             key=lambda b: b["created_at"] or "", reverse=True)
         total = sum(b["answers"] for b in batch_rows)
         correct = sum(b["correct"] for b in batch_rows)
+        class_batches_all = self.class_batches(student["class_id"])
+        submitted_ids = set(batches.keys())
+        if class_batches_all:
+            with self._db() as db:
+                submitted_ids |= {
+                    r["batch_id"]
+                    for r in db.execute(
+                        f"SELECT DISTINCT batch_id FROM pages WHERE student_id=? AND batch_id IN ({','.join('?' * len(class_batches_all))})",
+                        (student_id, *(b["id"] for b in class_batches_all)),
+                    ).fetchall()
+                }
+        missing_batches = [
+            {"id": b["id"], "title": b["title"], "created_at": b["created_at"]}
+            for b in class_batches_all if b["id"] not in submitted_ids
+        ]
         return {"student": student, "scope": SCOPE, "batches": batch_rows,
+                "missing_batches": missing_batches,
                 "knowledge_points": sorted(points.values(), key=lambda p: (-p["wrong"], p["label"])),
                 "mistakes": mistakes,
                 "totals": {"batches": len(batch_rows), "answers": total, "correct": correct,

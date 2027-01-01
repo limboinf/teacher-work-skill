@@ -121,10 +121,50 @@ export type Mistake = {
   box: { x: number; y: number; w: number; h: number } | null
 }
 
+export type GradebookCell = {
+  status: 'submitted' | 'missing'
+  page_ids: string[]
+  accuracy: number | null
+  wrong: number
+  answers: number
+}
+
+export type GradebookBatch = {
+  id: string
+  title: string
+  created_at: string
+  subject: string | null
+  grade: string | null
+  submitted_count: number
+  missing_count: number
+  accuracy: number | null
+}
+
+export type GradebookStudent = {
+  id: string
+  display_name: string
+  student_no: string
+  seat: string
+  submitted_total: number
+  missing_total: number
+  missing_streak: number
+  accuracy: number | null
+  delta: number | null
+  cells: Record<string, GradebookCell>
+}
+
+export type ClassGradebook = {
+  class: RosterClass
+  scope: string
+  batches: GradebookBatch[]
+  students: GradebookStudent[]
+}
+
 export type StudentProfile = {
   student: Student
   scope: string
   batches: BatchAccuracy[]
+  missing_batches?: { id: string; title: string; created_at: string }[]
   knowledge_points: KnowledgePoint[]
   mistakes: Mistake[]
   totals: {
@@ -195,6 +235,10 @@ export const rosterApi = {
     >(`/api/classes/${classId}/batches`),
   classMap: (classId: string) =>
     request<ClassMap>(`/api/classes/${classId}/map`),
+  classGradebook: (classId: string, limit = 10) =>
+    request<ClassGradebook>(
+      `/api/classes/${classId}/gradebook?limit=${encodeURIComponent(limit)}`
+    ),
   studentProfile: (studentId: string) =>
     request<StudentProfile>(`/api/students/${studentId}/profile`),
 

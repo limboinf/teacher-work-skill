@@ -22,7 +22,7 @@ import uuid
 from PIL import Image
 
 from .annotations import validate_annotations
-from .ingest import normalize_uploads, validate_image
+from .ingest import normalize_uploads, normalize_uploads_with_source, validate_image
 from .grading_profiles import (
     GRADE_MAP,
     SUBJECT_MAP,
@@ -263,12 +263,16 @@ class BatchService:
                      subject: str | None = None, grade: str | None = None,
                      task_type: str = "general",
                      essay_full_score: int | None = None,
+                     class_id: str | None = None,
+                     student_ids: list[str | None] | None = None,
                      school_id: str | None = None,
                      owner_user_id: str | None = None) -> str:
         if (school_id is None) != (owner_user_id is None):
             raise ValueError("批次归属不完整")
         if not uploads:
             raise ValueError("请至少上传一张图片")
+        if student_ids is not None and len(student_ids) != len(uploads):
+            raise ValueError("学生归属数量与上传文件数量不一致")
         if essay_full_score is not None and not (isinstance(essay_full_score, int)
                                                  and 1 <= essay_full_score <= 150):
             raise ValueError("作文满分须为 1–150 的整数")
@@ -288,9 +292,11 @@ class BatchService:
             stored_task_type = "general"
             stored_engine = "question_mark"
             stored_full_score = None
-        # PDF 自动拆页、EXIF 方向烘进像素、伪装扩展名按真实格式落盘
-        validated = [(name, data, (ext, width, height))
-                     for name, data, ext, width, height in normalize_uploads(uploads)]
+        # PDF 自动拆页、EXIF 方向烘进像素、伪装扩展名按真实格式落盘；PDF 拆页继承原文件学生归属
+        validated = [
+            (source_index, name, data, (ext, width, height))
+            for source_index, name, data, ext, width, height in normalize_uploads_with_source(uploads)
+        ]
         batch_id = uuid.uuid4().hex
         directory = self.root / "batches" / batch_id
         directory.mkdir(parents=True)
@@ -298,21 +304,22 @@ class BatchService:
             with self._db() as db:
                 db.execute("""INSERT INTO batches
                     (id,title,created_at,mode,school_id,owner_user_id,subject,grade,task_type,engine,
-                     essay_full_score)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                     essay_full_score,class_id)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                            (batch_id, title.strip() or "未命名批次", _now(),
                             mode, school_id, owner_user_id,
                             stored_subject, stored_grade, stored_task_type, stored_engine,
-                            stored_full_score))
-                for position, (name, data, (ext, width, height)) in enumerate(validated):
+                            stored_full_score, class_id or None))
+                for position, (source_index, name, data, (ext, width, height)) in enumerate(validated):
                     page_id = uuid.uuid4().hex
                     path = directory / f"{page_id}{ext}"
                     path.write_bytes(data)
+                    page_student_id = (student_ids[source_index] or None) if student_ids is not None else None
                     db.execute("""INSERT INTO pages
-                        (id,batch_id,position,name,image_path,width,height,status)
-                        VALUES (?,?,?,?,?,?,?,'pending')""",
+                        (id,batch_id,position,name,image_path,width,height,status,student_id)
+                        VALUES (?,?,?,?,?,?,?,'pending',?)""",
                                (page_id, batch_id, position, name,
-                                str(path), width, height))
+                                str(path), width, height, page_student_id))
         except Exception:
             shutil.rmtree(directory)
             raise
@@ -340,7 +347,8 @@ class BatchService:
     def list_batches(self, *, school_id: str | None = None,
                      owner_user_id: str | None = None,
                      subject: str | None = None,
-                     grade: str | None = None) -> list[dict]:
+                     grade: str | None = None,
+                     class_id: str | None = None) -> list[dict]:
         if (school_id is None) != (owner_user_id is None):
             raise ValueError("批次归属不完整")
         clauses: list[str] = []
@@ -348,21 +356,23 @@ class BatchService:
         if school_id is not None:
             clauses.append("b.school_id=? AND b.owner_user_id=?")
             params.extend((school_id, owner_user_id))
-        return self._list_batches_filtered(clauses, params, subject=subject, grade=grade)
+        return self._list_batches_filtered(clauses, params, subject=subject, grade=grade, class_id=class_id)
 
     def list_school_batches(self, school_id: str, *,
                             subject: str | None = None,
-                            grade: str | None = None) -> list[dict]:
+                            grade: str | None = None,
+                            class_id: str | None = None) -> list[dict]:
         if not school_id:
             raise ValueError("学校归属不完整")
         return self._list_batches_filtered(
             ["b.school_id=? AND b.owner_user_id IS NOT NULL"], [school_id],
-            subject=subject, grade=grade,
+            subject=subject, grade=grade, class_id=class_id,
         )
 
     def _list_batches_filtered(self, clauses: list[str], params: list, *,
                                subject: str | None = None,
-                               grade: str | None = None) -> list[dict]:
+                               grade: str | None = None,
+                               class_id: str | None = None) -> list[dict]:
         if subject:
             sub = subject.strip().lower()
             if sub not in SUBJECT_MAP:
@@ -375,15 +385,24 @@ class BatchService:
                 raise ValueError("无效的年级筛选条件")
             clauses.append("b.grade=?")
             params.append(grd)
+        if class_id:
+            cid = class_id.strip()
+            if cid == "unassigned":
+                clauses.append("(b.class_id IS NULL OR b.class_id='')")
+            else:
+                clauses.append("b.class_id=?")
+                params.append(cid)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         return self._list_batches(where, tuple(params))
 
     def _list_batches(self, where: str, params: tuple) -> list[dict]:
         with self._db() as db:
             rows = db.execute(f"""SELECT b.*, COUNT(p.id) AS total,
-                SUM(p.status='done') AS done,
-                SUM(p.status IN ('failed','uncertain')) AS failed,
-                SUM(p.status IN ('pending','submitting','polling','timeout')) AS pending
+                COALESCE(SUM(p.status='done'), 0) AS done,
+                COALESCE(SUM(p.status IN ('failed','uncertain')), 0) AS failed,
+                COALESCE(SUM(p.status IN ('pending','submitting','polling','timeout')), 0) AS pending,
+                COALESCE(SUM(p.status='done' AND p.reviewed=0), 0) AS unreviewed_count,
+                COUNT(DISTINCT CASE WHEN p.student_id IS NOT NULL AND p.student_id!='' THEN p.student_id END) AS submitted_count
                 FROM batches b LEFT JOIN pages p ON p.batch_id=b.id
                 {where} GROUP BY b.id ORDER BY b.created_at DESC""", params).fetchall()
         return [self._enrich_batch(dict(row)) for row in rows]
@@ -824,22 +843,24 @@ class BatchService:
             outputs = result.get("pages") or []
             for output in outputs:
                 merged["pages"].append({**output, "page_id": page["id"], "page_name": page["name"],
+                                        "student_id": page.get("student_id"),
                                         "essay_review": result.get("essay_review"),
                                         "essay_review_teacher": result.get("essay_review_teacher")})
             for key in _STATS:
                 merged["stats"][key] += (result.get("stats") or {}).get(key, 0)
         return _recount(merged)
 
-    def batch_report(self, batch_id: str) -> dict:
+    def batch_report(self, batch_id: str, *, student_names: dict[str, str] | None = None) -> dict:
         """单次作业学情报告：高频错题、知识点分布、讲评清单与典型错例截图区域。"""
         batch = self.get_batch(batch_id)
         combined = self.combined_result(batch_id)
-        report = build_learning_report(combined, batch)
+        report = build_learning_report(combined, batch, student_names=student_names)
         report["review_checklist"] = review_checklist(report)
         report["essays"] = essay_summary(combined) if batch.get("engine") == "essay_mark" else []
         report["batch"] = {"id": batch_id, "title": batch["title"], "mode": batch["mode"],
                            "subject_label": batch.get("subject_label"), "grade_label": batch.get("grade_label"),
-                           "task_type": batch.get("task_type"), "total": batch["total"], "done": batch["done"]}
+                           "task_type": batch.get("task_type"), "total": batch["total"], "done": batch["done"],
+                           "class_id": batch.get("class_id")}
         return report
 
     def page_image_bytes(self, page_id: str) -> bytes | None:

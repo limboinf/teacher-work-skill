@@ -161,8 +161,25 @@ def _describe_batches(batches: list[dict], identity: Identity) -> list[dict]:
         rows = db.execute("""SELECT u.id, u.display_name FROM auth_users u
             JOIN auth_memberships m ON m.user_id=u.id WHERE m.school_id=?""", (identity.school_id,)).fetchall()
     names = {row["id"]: row["display_name"] for row in rows}
-    return [{**batch, "owner_name": names.get(batch["owner_user_id"], "未知老师"),
-             "can_edit": batch["owner_user_id"] == identity.user_id} for batch in batches]
+    class_stats = roster.class_summary_stats(b.get("class_id") for b in batches)
+    described = []
+    for batch in batches:
+        cid = batch.get("class_id") or None
+        cinfo = class_stats.get(cid) if cid else None
+        submitted = int(batch.get("submitted_count") or 0)
+        unreviewed = int(batch.get("unreviewed_count") or 0)
+        missing = max(0, cinfo["student_count"] - submitted) if cinfo else None
+        described.append({
+            **batch,
+            "owner_name": names.get(batch["owner_user_id"], "未知老师"),
+            "can_edit": batch["owner_user_id"] == identity.user_id,
+            "class_id": cid,
+            "class_name": cinfo["name"] if cinfo else None,
+            "submitted_count": submitted,
+            "missing_count": missing,
+            "unreviewed_count": unreviewed,
+        })
+    return described
 
 
 @app.get("/api/grading/options")
@@ -174,17 +191,19 @@ def grading_options(identity: Identity = Depends(teacher_identity)):
 def list_batches(
     subject: str | None = None,
     grade: str | None = None,
+    class_id: str | None = None,
     identity: Identity = Depends(teacher_identity),
 ):
     try:
         if identity.role == "school_admin":
-            batches = service.list_school_batches(identity.school_id, subject=subject, grade=grade)
+            batches = service.list_school_batches(identity.school_id, subject=subject, grade=grade, class_id=class_id)
         else:
             batches = service.list_batches(
                 school_id=identity.school_id,
                 owner_user_id=identity.user_id,
                 subject=subject,
                 grade=grade,
+                class_id=class_id,
             )
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
@@ -201,25 +220,83 @@ async def create_batch(
     task_type: str = Form("general"),
     step_correction: bool | None = Form(None),
     essay_full_score: int | None = Form(None),
+    class_id: str | None = Form(None),
+    student_ids: str | None = Form(None),
+    paper_version_id: str | None = Form(None),
     identity: Identity = Depends(teacher_identity),
 ):
     uploads = [(f.filename or "image", await f.read()) for f in files]
     request.state.pages_submitted = len(uploads)
     _ensure_quota(len(uploads), identity)
+
+    parsed_students: list[str | None] | None = None
+    if student_ids:
+        try:
+            raw_students = json.loads(student_ids)
+        except json.JSONDecodeError:
+            raise HTTPException(400, "student_ids 必须是合法的 JSON 数组") from None
+        if not isinstance(raw_students, list) or len(raw_students) != len(uploads):
+            raise HTTPException(400, "student_ids 数量必须与上传文件一致")
+        parsed_students = [str(s).strip() if s else None for s in raw_students]
+
+    effective_class_id = (class_id or "").strip() or None
+    effective_subject = (subject or "").strip()
+    effective_grade = (grade or "").strip()
+    if effective_class_id:
+        try:
+            cls = roster.validate_class_students(
+                effective_class_id,
+                parsed_students,
+                school_id=identity.school_id,
+                owner_user_id=identity.user_id,
+            )
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        if not effective_subject and cls.get("subject"):
+            effective_subject = cls["subject"]
+        if not effective_grade and cls.get("grade"):
+            effective_grade = cls["grade"]
+    elif parsed_students and any(parsed_students):
+        raise HTTPException(400, "绑定学生前请先选择班级")
+
+    effective_paper_version = (paper_version_id or "").strip() or None
+    if effective_paper_version:
+        with answer_keys._db() as db:
+            ver = db.execute(
+                "SELECT state FROM paper_versions WHERE paper_version_id=?",
+                (effective_paper_version,),
+            ).fetchone()
+        if ver is None:
+            raise HTTPException(400, "模板版本不存在")
+        if ver["state"] != "confirmed":
+            raise HTTPException(400, "只能绑定已确认的模板版本")
+
     try:
         batch_id = service.create_batch(
             title,
             uploads,
             step_correction=step_correction,
-            subject=subject,
-            grade=grade,
+            subject=effective_subject,
+            grade=effective_grade,
             task_type=task_type,
             essay_full_score=essay_full_score,
+            class_id=effective_class_id,
+            student_ids=parsed_students,
             school_id=identity.school_id,
             owner_user_id=identity.user_id,
         )
     except ValueError as error:
         raise HTTPException(400, str(error)) from None
+    if effective_paper_version:
+        try:
+            answer_keys.bind_template(
+                batch_id,
+                effective_paper_version,
+                school_id=identity.school_id,
+                owner_user_id=identity.user_id,
+            )
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
     service.enqueue(batch_id)
     return {"id": batch_id}
 
@@ -364,12 +441,13 @@ def _embed_example_images(report: dict) -> dict:
 @app.get("/api/batches/{batch_id}/report")
 def batch_report(batch_id: str, format: str = "json", identity: Identity = Depends(teacher_identity)):
     batch = _batch_or_404(batch_id, identity, read_only=True)
+    student_names = roster.display_names(p.get("student_id") for p in batch.get("pages") or [])
     if format == "json":
-        return service.batch_report(batch_id)
+        return service.batch_report(batch_id, student_names=student_names)
     if format not in {"html", "markdown"}:
         raise HTTPException(400, "format 仅支持 json、html、markdown")
     title = f"{batch['title']}·学情报告"
-    report = _embed_example_images(service.batch_report(batch_id))
+    report = _embed_example_images(service.batch_report(batch_id, student_names=student_names))
     if format == "html":
         content, media_type, ext = learning_report_html(report, title), "text/html; charset=utf-8", "html"
     else:
@@ -729,6 +807,14 @@ def class_batches(class_id: str, identity: Identity = Depends(teacher_identity))
 def class_map(class_id: str, identity: Identity = Depends(teacher_identity)):
     try:
         return roster.class_map(class_id, school_id=identity.school_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+
+
+@app.get("/api/classes/{class_id}/gradebook")
+def class_gradebook(class_id: str, limit: int = 10, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.class_gradebook(class_id, school_id=identity.school_id, limit=limit)
     except ValueError as error:
         raise HTTPException(404, str(error)) from None
 

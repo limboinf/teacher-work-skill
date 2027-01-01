@@ -79,7 +79,10 @@ function readSavedPref(idKey: string): {
 }
 
 // 作业收集的移动端入口：手机浏览器打开后直接对着作业本连拍，拍完整批上传
-export function CaptureUpload() {
+export function CaptureUpload({
+  initialClassId,
+}: { initialClassId?: string } = {}) {
+  void initialClassId
   const navigate = useNavigate()
   const user = useAuthStore((s) => s.auth.user)
   const idKey = identityKey(user)

@@ -93,24 +93,32 @@ def _basename(name: str) -> str:
     return name.replace("\\", "/").rsplit("/", 1)[-1] or "作业"
 
 
-def normalize_uploads(uploads: list[tuple[str, bytes]], *, limit: int = MAX_BATCH_PAGES) -> list[tuple[str, bytes, str, int, int]]:
-    """展开 PDF、校验每张图片，返回 (文件名, 字节, 扩展名, 宽, 高)。
-
-    调用方只拿到真实图片：PDF 已按页拆成 PNG（文件名如 作业-p1.png），伪装扩展名的文件会被格式嗅探拦下。
-    """
+def normalize_uploads_with_source(
+    uploads: list[tuple[str, bytes]], *, limit: int = MAX_BATCH_PAGES
+) -> list[tuple[int, str, bytes, str, int, int]]:
+    """展开 PDF、校验每张图片，返回 (原上传下标, 文件名, 字节, 扩展名, 宽, 高)。"""
     if not uploads:
         raise ValueError("请至少上传一个文件")
-    prepared: list[tuple[str, bytes, str, int, int]] = []
-    for name, data in uploads:
+    prepared: list[tuple[int, str, bytes, str, int, int]] = []
+    for source_index, (name, data) in enumerate(uploads):
         if is_pdf(data):
             candidates = split_pdf(data, _stem(name))
         else:
             candidates = [(_basename(name), data)]
         for page_name, page_data in candidates:
             ext, stored, width, height = validate_image(page_data)
-            prepared.append((page_name, stored, ext, width, height))
+            prepared.append((source_index, page_name, stored, ext, width, height))
             if len(prepared) > limit:
                 raise ValueError(f"一次最多上传 {limit} 页，当前已超过，请分批上传")
     if not prepared:
         raise ValueError("没有可批改的页面")
     return prepared
+
+
+def normalize_uploads(uploads: list[tuple[str, bytes]], *, limit: int = MAX_BATCH_PAGES) -> list[tuple[str, bytes, str, int, int]]:
+    """展开 PDF、校验每张图片，返回 (文件名, 字节, 扩展名, 宽, 高)。
+
+    调用方只拿到真实图片：PDF 已按页拆成 PNG（文件名如 作业-p1.png），伪装扩展名的文件会被格式嗅探拦下。
+    """
+    return [(page_name, stored, ext, width, height)
+            for _, page_name, stored, ext, width, height in normalize_uploads_with_source(uploads, limit=limit)]

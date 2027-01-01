@@ -102,9 +102,10 @@ def _coverage(result, batch, pages):
             "pending": max(0, total - done - failed), "pages": details}
 
 
-def build_learning_report(result, batch=None):
+def build_learning_report(result, batch=None, *, student_names=None):
     """返回可 JSON 序列化的报告；正确率只使用当前已判定作答。"""
     result = result or {}
+    student_names = student_names or {}
     pages = _items(result.get("pages"))
     totals = dict.fromkeys(("pages", "questions", "answers", "correct", "wrong", "partial", "unknown", "reviewed"), 0)
     error_types: dict[str, int] = {}
@@ -114,6 +115,8 @@ def build_learning_report(result, batch=None):
     for page_number, page in enumerate(pages, 1):
         if page.get("error") or page.get("status") in {"FAIL", "failed"}:
             continue
+        page_student_id = page.get("student_id") or None
+        page_student_name = (page.get("student_name") or (student_names.get(page_student_id) if page_student_id else None) or None)
         for question_number, question in enumerate(_items(page.get("questions")), 1):
             totals["questions"] += 1
             question_ref = f"第{page_number}页·第{_text(question.get('index') or question_number)}题"
@@ -125,7 +128,7 @@ def build_learning_report(result, batch=None):
                    "index": _text(question.get("index") or question_number), "type": _text(question.get("type")),
                    "title": _text(question.get("title")), "right_answer": _text(question.get("right_answer")),
                    "knowledge_points": labels, "correct": 0, "wrong": 0, "partial": 0, "unknown": 0, "total": 0,
-                   "wrong_examples": []}
+                   "wrong_examples": [], "wrong_students": []}
             rows.append(row)
             if not labels:
                 untagged.append(question_ref)
@@ -155,16 +158,35 @@ def build_learning_report(result, batch=None):
                     wrong.append(evidence_partial)
                     if answer.get("error_type"):
                         error_types[answer["error_type"]] = error_types.get(answer["error_type"], 0) + 1
+                    if page_student_id and page_student_name and not any(
+                        s["student_id"] == page_student_id for s in row["wrong_students"]
+                    ):
+                        row["wrong_students"].append({
+                            "student_id": page_student_id,
+                            "display_name": page_student_name,
+                            "page_id": _text(page.get("page_id")),
+                        })
                 if state == "wrong":
                     wrong.append(evidence)
                     if answer.get("error_type"):
                         error_types[answer["error_type"]] = error_types.get(answer["error_type"], 0) + 1
+                    if page_student_id and page_student_name and not any(
+                        s["student_id"] == page_student_id for s in row["wrong_students"]
+                    ):
+                        row["wrong_students"].append({
+                            "student_id": page_student_id,
+                            "display_name": page_student_name,
+                            "page_id": _text(page.get("page_id")),
+                        })
                     if len(row["wrong_examples"]) < CHECKLIST_EXAMPLES:
-                        row["wrong_examples"].append({
+                        example = {
                             "answer_index": answer_number,
                             "handwriting": evidence["handwriting"],
                             "crop": crop_box(answer.get("box"), page.get("width"), page.get("height")),
-                        })
+                        }
+                        if page_student_name:
+                            example["student_name"] = page_student_name
+                        row["wrong_examples"].append(example)
                 elif state == "unknown":
                     unknown.append(evidence)
                 if evidence["teacher_comment"]:
@@ -232,7 +254,7 @@ def build_learning_report(result, batch=None):
 
 
 def review_checklist(report, max_questions=CHECKLIST_QUESTIONS):
-    """讲评清单：按错误人数排序的题目，每题附典型错例截图区域。"""
+    """讲评清单：按错误人数排序的题目，每题附典型错例截图区域与错题学生名单。"""
     items = []
     ranked = [row for row in report.get("questions", []) if row["wrong"]]
     for rank, row in enumerate(ranked[:max_questions], 1):
@@ -240,6 +262,7 @@ def review_checklist(report, max_questions=CHECKLIST_QUESTIONS):
                                           "type", "title", "right_answer", "knowledge_points",
                                           "correct", "wrong", "unknown", "total")}
         item["rank"] = rank
+        item["wrong_students"] = list(row.get("wrong_students") or [])
         item["examples"] = [dict(example, crop=example.get("crop"))
                             for example in row["wrong_examples"][:CHECKLIST_EXAMPLES]]
         items.append(item)

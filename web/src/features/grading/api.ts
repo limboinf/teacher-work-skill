@@ -191,6 +191,11 @@ export type BatchSummary = {
   done: number
   failed: number
   pending: number
+  class_id?: string | null
+  class_name?: string | null
+  submitted_count?: number
+  missing_count?: number | null
+  unreviewed_count?: number
 }
 
 export type PageInfo = {
@@ -237,6 +242,13 @@ export type ReportExample = {
   handwriting: string
   crop: CropRect | null
   image?: string
+  student_name?: string | null
+}
+
+export type WrongStudent = {
+  student_id: string
+  display_name: string
+  page_id: string
 }
 
 export type ReportQuestion = {
@@ -254,6 +266,7 @@ export type ReportQuestion = {
   unknown: number
   total: number
   wrong_examples: ReportExample[]
+  wrong_students?: WrongStudent[]
 }
 
 export type ChecklistItem = Omit<ReportQuestion, 'wrong_examples'> & {
@@ -330,6 +343,7 @@ export type LearningReport = {
     task_type: string | null
     total: number
     done: number
+    class_id?: string | null
   }
 }
 
@@ -454,11 +468,14 @@ export type MarkChange = MarkPlacement & {
 export type CreateBatchParams = {
   files: File[]
   title: string
-  subject: SubjectId
-  grade: GradeId
+  subject?: SubjectId | ''
+  grade?: GradeId | ''
   taskType: TaskTypeId
   stepCorrection?: boolean
   essayFullScore?: number
+  classId?: string | null
+  studentIds?: (string | null)[]
+  paperVersionId?: string | null
 }
 
 export const FALLBACK_SUBJECTS: SubjectOption[] = [
@@ -526,10 +543,15 @@ export const gradingKey = (...parts: string[]) => [
 
 export const gradingApi = {
   getOptions: () => request<GradingOptions>('/api/grading/options'),
-  listBatches: (filters?: { subject?: string; grade?: string }) => {
+  listBatches: (filters?: {
+    subject?: string
+    grade?: string
+    classId?: string
+  }) => {
     const query = new URLSearchParams()
     if (filters?.subject) query.set('subject', filters.subject)
     if (filters?.grade) query.set('grade', filters.grade)
+    if (filters?.classId) query.set('class_id', filters.classId)
     const suffix = query.toString() ? `?${query.toString()}` : ''
     return request<BatchSummary[]>(`/api/batches${suffix}`)
   },
@@ -547,13 +569,21 @@ export const gradingApi = {
     taskType,
     stepCorrection,
     essayFullScore,
+    classId,
+    studentIds,
+    paperVersionId,
   }: CreateBatchParams) => {
     const form = new FormData()
     files.forEach((f) => form.append('files', f))
     form.append('title', title)
-    form.append('subject', subject)
-    form.append('grade', grade)
+    if (subject) form.append('subject', subject)
+    if (grade) form.append('grade', grade)
     form.append('task_type', taskType)
+    if (classId) form.append('class_id', classId)
+    if (studentIds && studentIds.length > 0) {
+      form.append('student_ids', JSON.stringify(studentIds))
+    }
+    if (paperVersionId) form.append('paper_version_id', paperVersionId)
     if (taskType === 'general' && stepCorrection !== undefined) {
       form.append('step_correction', String(stepCorrection))
     }
