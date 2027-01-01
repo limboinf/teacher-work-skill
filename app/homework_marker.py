@@ -36,6 +36,7 @@ POLL_INTERVAL = 3.0          # 轮询间隔（秒）
 POLL_TIMEOUT = 300.0         # 单图最长等待（秒）
 MAX_BASE64_BYTES = 10 * 1024 * 1024
 RATE_LIMIT_HINT = 10         # 官方限制 10 张/分钟
+SCHEMA_VERSION = 1           # 批改结果 schema_version（对外契约，见 app/schemas.py）
 
 
 # ---------------------------------------------------------------------------
@@ -434,6 +435,8 @@ def normalize_essay_result(describe_raw: dict, image_files: list, *,
                            subject_label: str = "语文") -> dict:
     """将 DescribeMarkEssayAgentJob 响应归一化为与试题批改兼容的标注结构。"""
     result = {
+        # 对外契约版本（app/schemas.py）：1 = 基础字段；规则引擎发布会改成 2（追加可选字段）
+        "schema_version": SCHEMA_VERSION,
         "status": describe_raw.get("JobStatus", ""),
         "error": None,
         "pages": [],
@@ -527,6 +530,8 @@ def normalize_result(describe_raw: dict, image_files: list) -> dict:
     }
     """
     result = {
+        # 对外契约版本（app/schemas.py）：1 = 基础字段；规则引擎发布会改成 2（追加可选字段）
+        "schema_version": SCHEMA_VERSION,
         "status": describe_raw.get("JobStatus", ""),
         "error": None,
         "pages": [],

@@ -62,7 +62,7 @@ curl -H "Authorization: Bearer twt_xxxx_xxx" -F subject=math -F grade=g7 -F file
 | `grading:write` | 创建批次、补传页面、重试、保存复核/批语/作文评分、重命名与删除批次；班级与名单维护、页面绑定学生；答案模板维护、答卷归组、绑定模板、预览与发布判分；生成沟通草稿 / 讲评课教案、资料增删改 |
 | `report:read` | 学情报告（JSON/HTML/Markdown）、整批留痕图 ZIP、整班打印 PDF、按学生导出批注图、错题本（HTML/PDF）；个人资料读取、知识点树、用量与额度 |
 
-Token 只能访问 `/api/batches*`、`/api/pages*`、`/api/classes*`、`/api/students*`、`/api/papers*`、`/api/materials*`、`/api/knowledge*`、`/api/usage`、`/api/grading/options`，账号与管理接口一律 403；权限按接口自动判定（写操作要 `grading:write`，报告/导出要 `report:read`）。每个 Token 独立限频（5 分钟 600 次，超限 429 并带 `Retry-After`），每次调用写入审计（接口、状态码、耗时、本次提交页数），设置页可查最近记录。多租户隔离与浏览器会话一致：Token 只能操作所属老师自己的批次。
+Token 只能访问 `/api/v1/*`（推荐，稳定契约）以及 `/api/batches*`、`/api/pages*`、`/api/classes*`、`/api/students*`、`/api/papers*`、`/api/materials*`、`/api/knowledge*`、`/api/usage`、`/api/grading/options`，账号与管理接口一律 403；权限按接口自动判定（写操作要 `grading:write`，报告/导出要 `report:read`）。每个 Token 独立限频（5 分钟 600 次，超限 429 并带 `Retry-After`），每次调用写入审计（接口、状态码、耗时、本次提交页数），设置页可查最近记录。多租户隔离与浏览器会话一致：Token 只能操作所属老师自己的批次。
 
 本地后端测试依赖：`pip install -r requirements-dev.txt`；运行 `.venv/bin/python -m unittest discover -s tests`。
 
@@ -87,6 +87,45 @@ flowchart LR
 - **批量重判**：模板改了就确认新版本，在批次里重新预览并发布，整批一次切过去。
 
 接口：`/api/papers*`（模板）、`/api/batches/{id}/answer-key/*`（归组、绑定、预览、发布、当前快照）。设计细节见 [标准答案批改技术方案](docs/标准答案批改技术方案.md)。
+
+## 开放 API（`/api/v1`）与 Webhook
+
+面向脚本、外部 Agent 和自动化工作流的稳定契约。用个人 Token 访问（`Authorization: Bearer twt_…`），交互式文档在 **`/api/docs`**（OpenAPI JSON：`/api/openapi.json`，nginx 已放行 `/api/` 前缀）。
+
+| 方法 | 路径 | 说明 | Token 权限 |
+|---|---|---|---|
+| POST | `/api/v1/batches` | 上传图片/PDF 创建批次并开始批改；可带 `webhook_url` 顺手登记回调 | `grading:write` |
+| GET | `/api/v1/batches` · `/api/v1/batches/{id}` · `/…/pages` | 批次列表、状态（pending / running / done / partial / failed）、页面列表 | `grading:read` |
+| GET | `/api/v1/batches/{id}/result` | 合并后的批改结果，带 `schema_version` | `report:read` |
+| GET | `/api/v1/batches/{id}/report` | 学情报告 + 错题汇总（按知识点归并，附题号引用） | `report:read` |
+| GET | `/api/v1/batches/{id}/export/images.zip` · `/api/v1/pages/{id}/image` · `/…/marked` | 留痕图 ZIP、原图、单页留痕图 PNG | `report:read` |
+| GET | `/api/v1/schema` | 批改结果与学情报告的 JSON Schema（draft-07） | `report:read` |
+| GET/POST/DELETE | `/api/v1/webhooks` · `/api/v1/webhooks/{id}/active` · `/api/v1/webhooks/deliveries` · `/api/v1/deliveries/{id}/retry` | Webhook 登记、启停、投递记录、重试 | 读 `grading:read`，写 `grading:write` |
+
+**契约与兼容**：破坏性变更只会出现在 `/api/v2`。批改结果 `schema_version`：1 = 基础字段；2 = 标准答案规则引擎写入后追加 `rule_result / decision_source / needs_review / reason_code`（都可选，向后兼容）。学情报告 `schema_version` = 1。同一大版本内只追加可选字段。
+
+**Webhook**：批次全部页面到终态时触发 `batch.completed`（含部分失败）或 `batch.failed`（全部失败）。POST JSON 到你登记的地址，请求头带签名：
+
+```
+X-TeacherWork-Event: batch.completed
+X-TeacherWork-Delivery: wd_xxx
+X-TeacherWork-Signature: t=1767225600,v1=<hex HMAC-SHA256(secret, "{t}.{原始正文}")>
+```
+
+```python
+# 消费端校验（常量时间比较 + 时间戳容差，防重放）
+import hmac, hashlib, time
+
+def verify(secret: str, header: str, body: bytes, tolerance: int = 300) -> bool:
+    parts = dict(p.split("=", 1) for p in header.split(",") if "=" in p)
+    t = int(parts["t"])
+    if abs(time.time() - t) > tolerance:
+        return False
+    expected = hmac.new(secret.encode(), f"{t}.".encode() + body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, parts["v1"])
+```
+
+单次超时 10 秒；非 2xx 或异常按 1m / 5m / 30m / 2h / 12h 重试，最多 6 次后放弃；同一（端点、事件、批次）只投递一次。密钥只在登记时返回一次；设置页「账号安全 → Webhook 回调」可看投递记录并手动重试。
 
 ## 延伸闭环：家校沟通、讲评备课、资料沉淀与额度
 

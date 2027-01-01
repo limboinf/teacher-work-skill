@@ -4,6 +4,7 @@ import { Separator } from '@/components/ui/separator'
 import { ChangePasswordForm } from '@/features/auth/change-password/change-password-form'
 import { ContentSection } from '../components/content-section'
 import { ApiTokensPanel } from './api-tokens'
+import { WebhooksPanel } from './webhooks-panel'
 
 export function SettingsSecurity() {
   const user = useAuthStore((s) => s.auth.user)
@@ -24,6 +25,14 @@ export function SettingsSecurity() {
                 只能操作你自己的批次。
               </p>
               <ApiTokensPanel />
+            </div>
+            <Separator />
+            <div>
+              <h3 className='text-lg font-medium'>Webhook 回调</h3>
+              <p className='mb-4 text-sm text-muted-foreground'>
+                批次批改完成后主动通知你的系统，不用轮询。签名校验与重试规则见下方说明。
+              </p>
+              <WebhooksPanel />
             </div>
           </>
         )}

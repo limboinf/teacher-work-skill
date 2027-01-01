@@ -33,6 +33,8 @@ from .materials import KINDS as MATERIAL_KINDS
 from .materials import MaterialStore
 from .teaching import NOTICE_STYLES, class_notice, llm_available, polish, review_lesson_plan, student_message
 from .usage import QuotaExceeded, UsageService, current_month
+from .openapi_v1 import create_v1_router
+from .webhooks import WebhookService
 from .paper_templates import TemplateStore, parse_answer_text, template_from_results
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,11 +47,18 @@ answer_keys = AnswerKeyService(service)
 templates = TemplateStore(service.db_path)
 materials = MaterialStore(service.db_path)
 usage = UsageService(service.db_path)
-app = FastAPI(title="批改台 API")
+webhooks = WebhookService(service.db_path)
+# 批次结束时（全部页面到终态）投递 Webhook；hook 内部异常不影响批改 worker
+service.batch_hooks.append(webhooks.on_batch_finished)
+app = FastAPI(title="批改台 API", version="2.0",
+             docs_url="/api/docs", openapi_url="/api/openapi.json",
+             description="作业批改台。`/api/v1/*` 是面向外部集成的稳定契约（创建批次、查状态、拉结果与错题汇总、下载留痕图、Webhook），"
+                         "用个人 Token（Authorization: Bearer twt_…）访问；其余 `/api/*` 供 Web 前端使用，不承诺兼容。")
 app.state.auth = AuthService(service.db_path,
                              cookie_secure=os.environ.get("TEACHER_INSECURE_LOCAL_COOKIE") != "1",
                              public_origin=os.environ.get("TEACHER_PUBLIC_ORIGIN"))
 app.include_router(create_auth_router(app.state.auth))
+app.include_router(create_v1_router(service, webhooks, usage))
 
 
 @app.middleware("http")

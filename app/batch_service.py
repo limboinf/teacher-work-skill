@@ -142,6 +142,8 @@ class BatchService:
         self.root.mkdir(parents=True, exist_ok=True)
         self.db_path = self.root / "batches.sqlite3"
         self.secondary_reviewer: SecondaryReviewer = secondary_reviewer or NoopReviewer()
+        # 批次到达终态时回调（Webhook 等）；签名为 (batch_id, event, batch_dict)
+        self.batch_hooks: list = []
         with self._db() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS batches (
@@ -1030,6 +1032,26 @@ class BatchService:
                 db.execute("DELETE FROM batch_queue WHERE batch_id=?", (batch_id,))
             self._release_execution_lock(lock)
             self._kick_queue()
+            self._notify_finished(batch_id)
+
+    def _notify_finished(self, batch_id: str) -> None:
+        """批次全部页面到终态后触发回调：全部失败 → batch.failed，否则 batch.completed（含部分失败）。"""
+        if not self.batch_hooks:
+            return
+        try:
+            batch = self.get_batch(batch_id)
+            pages = batch["pages"]
+            if not pages or any(p["status"] in {"pending", "submitting", "polling", "timeout", "joint_wait"} for p in pages):
+                return
+            event = "batch.failed" if all(p["status"] in {"failed", "uncertain"} for p in pages) else "batch.completed"
+            summary = {"title": batch["title"], "status": "failed" if event.endswith("failed") else "partial" if batch["failed"] else "done"}
+            for hook in self.batch_hooks:
+                try:
+                    hook(batch_id, event, summary)
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
     def _submit_page(self, client, page: dict, args, profile: GradingProfile | None = None,
                      members: list[dict] | None = None) -> str | None:
