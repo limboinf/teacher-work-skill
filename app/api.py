@@ -23,12 +23,14 @@ from .homework_marker import load_dotenv
 from .learning_report import learning_report_html, learning_report_markdown
 from .llm_review import reviewer_from_env
 from .report_exports import crop_image, export_marked_images, pdf_from_images, safe_name, zip_marked_images
+from .roster import RosterService, mistakes_html
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
 
 DATA_ROOT = Path(os.environ.get("TEACHER_WORK_DATA_DIR", ROOT / "reports" / "workbench"))
 service = BatchService(DATA_ROOT, secondary_reviewer=reviewer_from_env())
+roster = RosterService(service.db_path, combined_result=service.combined_result, image_bytes=service.page_image_bytes)
 app = FastAPI(title="批改台 API")
 app.state.auth = AuthService(service.db_path,
                              cookie_secure=os.environ.get("TEACHER_INSECURE_LOCAL_COOKIE") != "1",
@@ -158,9 +160,15 @@ async def create_batch(
 @app.get("/api/batches/{batch_id}")
 def get_batch(batch_id: str, identity: Identity = Depends(teacher_identity)):
     batch = _batch_or_404(batch_id, identity, read_only=True)
+    pages = [_public_page(p) for p in batch["pages"]]
+    names = roster.display_names(p["student_id"] for p in pages)
+    for page in pages:
+        page["student_name"] = names.get(page["student_id"])
+    classes = roster.class_names([batch["class_id"]]) if batch.get("class_id") else {}
     return {
         **_describe_batches([batch], identity)[0],
-        "pages": [_public_page(p) for p in batch["pages"]],
+        "class_name": classes.get(batch.get("class_id")),
+        "pages": pages,
         "running": service.is_running(batch_id),
     }
 
@@ -448,3 +456,260 @@ def save_canvas(page_id: str, body: CanvasSave, identity: Identity = Depends(tea
         status = 409 if "新的复核结果" in str(error) else 400
         raise HTTPException(status, str(error)) from None
     return {"revision": revision}
+
+
+# ---------- 班级与名单 ----------
+
+def _class_or_404(class_id: str, identity: Identity, *, owner: bool = False) -> dict:
+    try:
+        return roster.get_class(class_id, school_id=identity.school_id,
+                                owner_user_id=identity.user_id if owner else None)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+
+
+def _student_or_404(student_id: str, identity: Identity, *, owner: bool = False) -> dict:
+    try:
+        return roster.get_student(student_id, school_id=identity.school_id,
+                                  owner_user_id=identity.user_id if owner else None)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+
+
+def _describe_classes(classes: list[dict], identity: Identity) -> list[dict]:
+    with app.state.auth._db() as db:
+        rows = db.execute("""SELECT u.id, u.display_name FROM auth_users u
+            JOIN auth_memberships m ON m.user_id=u.id WHERE m.school_id=?""", (identity.school_id,)).fetchall()
+    names = {row["id"]: row["display_name"] for row in rows}
+    return [{**cls, "owner_name": names.get(cls["owner_user_id"], "未知老师"),
+             "can_edit": cls["owner_user_id"] == identity.user_id} for cls in classes]
+
+
+class ClassCreate(BaseModel):
+    name: str
+    grade: str | None = None
+    subject: str | None = None
+    mode: str = "name"
+    privacy_confirmed: bool = False
+
+
+class ClassUpdate(BaseModel):
+    name: str | None = None
+    grade: str | None = None
+    subject: str | None = None
+    mode: str | None = None
+    privacy_confirmed: bool | None = None
+
+
+class StudentItem(BaseModel):
+    name: str = ""
+    student_no: str = ""
+    alias: str = ""
+    seat: str = ""
+
+
+class StudentsReplace(BaseModel):
+    items: list[StudentItem]
+    append: bool = False
+
+
+class StudentUpdate(BaseModel):
+    name: str | None = None
+    student_no: str | None = None
+    alias: str | None = None
+    seat: str | None = None
+    active: bool | None = None
+
+
+class BatchClass(BaseModel):
+    class_id: str | None = None
+
+
+class PageStudent(BaseModel):
+    student_id: str | None = None
+
+
+@app.get("/api/classes")
+def list_classes(identity: Identity = Depends(teacher_identity)):
+    mine_only = identity.role != "school_admin"
+    classes = roster.list_classes(school_id=identity.school_id, owner_user_id=identity.user_id if mine_only else None)
+    return _describe_classes(classes, identity)
+
+
+@app.post("/api/classes")
+def create_class(body: ClassCreate, identity: Identity = Depends(teacher_identity)):
+    try:
+        cls = roster.create_class(school_id=identity.school_id, owner_user_id=identity.user_id, **body.model_dump())
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return _describe_classes([cls], identity)[0]
+
+
+@app.get("/api/classes/{class_id}")
+def get_class(class_id: str, identity: Identity = Depends(teacher_identity)):
+    return _describe_classes([_class_or_404(class_id, identity)], identity)[0]
+
+
+@app.patch("/api/classes/{class_id}")
+def update_class(class_id: str, body: ClassUpdate, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.update_class(class_id, body.model_dump(exclude_unset=True), school_id=identity.school_id,
+                                   owner_user_id=identity.user_id)
+    except ValueError as error:
+        code = 404 if "不存在" in str(error) else 400
+        raise HTTPException(code, str(error)) from None
+
+
+@app.delete("/api/classes/{class_id}")
+def delete_class(class_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        roster.delete_class(class_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+    return {"ok": True}
+
+
+@app.get("/api/classes/{class_id}/students")
+def list_students(class_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.list_students(class_id, school_id=identity.school_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+
+
+@app.post("/api/classes/{class_id}/students")
+def replace_students(class_id: str, body: StudentsReplace, identity: Identity = Depends(teacher_identity)):
+    _class_or_404(class_id, identity, owner=True)
+    try:
+        return roster.replace_students(class_id, [item.model_dump() for item in body.items], append=body.append,
+                                       school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.post("/api/classes/{class_id}/students/import")
+async def import_students(class_id: str, identity: Identity = Depends(teacher_identity),
+                          append: bool = Form(False), text: str | None = Form(None),
+                          file: UploadFile | None = File(None)):
+    _class_or_404(class_id, identity, owner=True)
+    data = await file.read() if file else None
+    if data and len(data) > 2 * 1024 * 1024:
+        raise HTTPException(400, "名单文件不能超过 2MB")
+    try:
+        return roster.import_students(class_id, text=text, filename=file.filename if file else None, data=data,
+                                      append=append, school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.patch("/api/students/{student_id}")
+def update_student(student_id: str, body: StudentUpdate, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.update_student(student_id, body.model_dump(exclude_unset=True), school_id=identity.school_id,
+                                     owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+
+
+@app.delete("/api/students/{student_id}")
+def delete_student(student_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        roster.delete_student(student_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+    return {"ok": True}
+
+
+@app.get("/api/classes/{class_id}/batches")
+def class_batches(class_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.class_batches(class_id, school_id=identity.school_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+
+
+@app.get("/api/classes/{class_id}/map")
+def class_map(class_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.class_map(class_id, school_id=identity.school_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+
+
+@app.get("/api/students/{student_id}/profile")
+def student_profile(student_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.student_profile(student_id, school_id=identity.school_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+
+
+@app.get("/api/students/{student_id}/mistakes")
+def export_mistakes(student_id: str, format: str = "json", identity: Identity = Depends(teacher_identity)):
+    student = _student_or_404(student_id, identity)
+    profile = roster.student_profile(student_id, school_id=identity.school_id)
+    name = safe_name(profile["student"]["display_name"])
+    if format == "json":
+        return profile
+    if format == "html":
+        html = mistakes_html(profile, roster.mistake_crops(profile))
+        return Response(html.encode("utf-8"), media_type="text/html; charset=utf-8",
+                        headers={"Content-Disposition": _attachment(f"错题本-{name}.html")})
+    if format == "pdf":
+        try:
+            data = pdf_from_images(roster.mistake_images(student_id, school_id=identity.school_id),
+                                   title=f"错题本 · {profile['student']['display_name']}")
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from None
+        return Response(data, media_type="application/pdf",
+                        headers={"Content-Disposition": _attachment(f"错题本-{name}.pdf")})
+    raise HTTPException(400, "format 只支持 json / html / pdf")
+
+
+@app.get("/api/batches/{batch_id}/roster")
+def batch_roster(batch_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        progress = roster.collection_progress(batch_id, school_id=identity.school_id)
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+    progress["class"] = roster.get_class(progress["class_id"], school_id=identity.school_id) if progress["class_id"] else None
+    return progress
+
+
+@app.put("/api/batches/{batch_id}/class")
+def set_batch_class(batch_id: str, body: BatchClass, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.set_batch_class(batch_id, body.class_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        code = 404 if "不存在" in str(error) else 400
+        raise HTTPException(code, str(error)) from None
+
+
+@app.post("/api/batches/{batch_id}/roster/auto-bind")
+def auto_bind(batch_id: str, identity: Identity = Depends(teacher_identity)):
+    try:
+        return roster.auto_bind(batch_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        code = 404 if "不存在" in str(error) else 400
+        raise HTTPException(code, str(error)) from None
+
+
+@app.put("/api/pages/{page_id}/student")
+def set_page_student(page_id: str, body: PageStudent, identity: Identity = Depends(teacher_identity)):
+    _page_or_404(page_id, identity)
+    try:
+        return roster.set_page_student(page_id, body.student_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.get("/api/batches/{batch_id}/export/by-student.zip")
+def export_by_student(batch_id: str, identity: Identity = Depends(teacher_identity)):
+    batch = _batch_or_404(batch_id, identity, read_only=True)
+    try:
+        images = roster.export_by_student(batch_id, _marked_images(batch_id), school_id=identity.school_id)
+        data = zip_marked_images(images)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+    return Response(data, media_type="application/zip",
+                    headers={"Content-Disposition": _attachment(f"{safe_name(batch['title'])}-按学生.zip")})

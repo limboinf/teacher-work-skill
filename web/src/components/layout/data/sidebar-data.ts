@@ -5,6 +5,7 @@ import {
   Settings,
   ShieldCheck,
   UserCog,
+  Users,
 } from 'lucide-react'
 import { type AuthUser } from '@/stores/auth-store'
 import { type NavGroup } from '../types'
@@ -12,7 +13,10 @@ import { type NavGroup } from '../types'
 const teacherNavGroups: NavGroup[] = [
   {
     title: '批改',
-    items: [{ title: '作业批改', url: '/grading', icon: ClipboardCheck }],
+    items: [
+      { title: '作业批改', url: '/grading', icon: ClipboardCheck },
+      { title: '班级与名单', url: '/classes', icon: Users },
+    ],
   },
   {
     title: '设置',

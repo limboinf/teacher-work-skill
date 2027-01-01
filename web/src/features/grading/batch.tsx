@@ -29,6 +29,7 @@ import {
   pageStatusLabel,
 } from './api'
 import { BatchMenu } from './batch-menu'
+import { BatchRoster } from './classes/batch-roster'
 import { PaperEditor } from './editor/paper-editor'
 import { QuestionStrip } from './editor/question-strip'
 import { GradingProgress } from './progress'
@@ -133,6 +134,13 @@ export function GradingBatch({
               </Link>
             </Button>
           )}
+          {batch && !readOnly && (
+            <BatchRoster
+              key={batch.id}
+              batchId={batch.id}
+              batchTitle={batch.title}
+            />
+          )}
           {batch && !readOnly && <BatchMenu batch={batch} />}
           <ThemeSwitch />
           <ConfigDrawer />
@@ -224,6 +232,11 @@ function PageThumb({
       />
       <div className='space-y-0.5 px-2 py-1.5'>
         <div className='truncate text-xs font-medium'>{page.name}</div>
+        {page.student_name && (
+          <div className='truncate text-[11px] font-medium text-primary'>
+            {page.student_name}
+          </div>
+        )}
         <div className='flex items-center gap-1 text-[11px] text-muted-foreground'>
           {inProgress(page.status) && (
             <Loader2 className='size-3 animate-spin' />

@@ -1,6 +1,7 @@
 tencentcloud-sdk-python-ocr>=3.1.190
 Pillow>=10,<14
 pypdfium2>=4,<6
+openpyxl>=3.1,<4
 playwright>=1.49,<2
 markdown-it-py>=3,<5
 mdit-py-plugins>=0.4,<1

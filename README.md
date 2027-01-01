@@ -36,6 +36,7 @@ pnpm --dir web dev
 - **收集**：上传支持 PDF（服务端按 200 DPI 逐页拆成 PNG，单个 PDF ≤ 60 页、一次 ≤ 200 页）；手机浏览器打开「作业批改 → 手机拍照上传」可对作业本连拍，每张先查模糊/太暗/过曝/倾斜/缺角/太远（有问题提示重拍，也可保留），拍完整批上传；横拍、歪拍的照片按云端识别的 `Angle` 自动转正后再叠批注（原图旁保留 `.orig` 备份）。桌面拖入时同样做质量提醒，缩略图上标出问题。
 - **导出**：按原图分辨率导出带批注的 PNG；批次页「更多」可重命名、补传作业页（图片或 PDF）、删除批次；服务端可把整批留痕图打包成 ZIP（保持页序）或排成整班打印 PDF。
 - **学情报告**：批次页「学情报告」给出正确率、按错误人数排序的讲评清单（附典型错例截图）、知识点分布与订正建议，可下载单文件 HTML（公式已排版、截图内嵌）或 Markdown。报告只反映本次作业，不做长期推断。
+- **班级与名单**：侧栏「班级与名单」可建班级（化名 / 学号 / 实名三种模式，实名需勾选已获家长授权）并粘贴或上传 Excel/CSV 导入名单（每行「学号 姓名 座号」列序自由，表头可识别，GBK 的 CSV 也能读）。批次页「名单与进度」给批次选班级后，可「按文件名匹配」自动绑定页面（文件名含学号/姓名/化名即可，重名取最长匹配），也可逐页选学生；随即显示已交 / 缺交 / 未绑定名单，并可「按学生导出批注图」（单页 `张三.png`、多页 `张三-1.png`、未绑定的放 `未绑定/`）。班级详情的「知识点地图」汇总多次作业：每个知识点的全班正确率与易错学生、每个学生的薄弱点；学生「学情档案」列出每次作业正确率、知识点掌握和全部错题（含截图、批语），错题本可导出单文件 HTML 或 PDF。学情只统计已绑定学生的页面，判定以老师复核后为准。
 
 前端测试：`pnpm --dir web test`（需要 Playwright 的 Chromium；若本机已有其它版本的 headless shell，可用 `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` 指向它）。
 
@@ -54,11 +55,11 @@ curl -H "Authorization: Bearer twt_xxxx_xxx" -F subject=math -F grade=g7 -F file
 
 | scope | 允许 |
 |---|---|
-| `grading:read` | 读取自己的批次、页面、结果、原图与局部截图 |
-| `grading:write` | 创建批次、补传页面、重试、保存复核/批语/作文评分、重命名与删除批次 |
-| `report:read` | 学情报告（JSON/HTML/Markdown）、整批留痕图 ZIP、整班打印 PDF |
+| `grading:read` | 读取自己的批次、页面、结果、原图与局部截图；班级、名单、收集进度与学生档案 |
+| `grading:write` | 创建批次、补传页面、重试、保存复核/批语/作文评分、重命名与删除批次；班级与名单维护、页面绑定学生 |
+| `report:read` | 学情报告（JSON/HTML/Markdown）、整批留痕图 ZIP、整班打印 PDF、按学生导出批注图、错题本（HTML/PDF） |
 
-Token 只能访问 `/api/batches*`、`/api/pages*`、`/api/grading/options`，账号与管理接口一律 403；权限按接口自动判定（写操作要 `grading:write`，报告/导出要 `report:read`）。每个 Token 独立限频（5 分钟 600 次，超限 429 并带 `Retry-After`），每次调用写入审计（接口、状态码、耗时、本次提交页数），设置页可查最近记录。多租户隔离与浏览器会话一致：Token 只能操作所属老师自己的批次。
+Token 只能访问 `/api/batches*`、`/api/pages*`、`/api/classes*`、`/api/students*`、`/api/grading/options`，账号与管理接口一律 403；权限按接口自动判定（写操作要 `grading:write`，报告/导出要 `report:read`）。每个 Token 独立限频（5 分钟 600 次，超限 429 并带 `Retry-After`），每次调用写入审计（接口、状态码、耗时、本次提交页数），设置页可查最近记录。多租户隔离与浏览器会话一致：Token 只能操作所属老师自己的批次。
 
 本地后端测试依赖：`pip install -r requirements-dev.txt`；运行 `.venv/bin/python -m unittest discover -s tests`。
 

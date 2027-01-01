@@ -34,6 +34,7 @@ from .grading_profiles import (
     resolve_profile,
 )
 from .learning_report import build_learning_report, essay_summary, review_checklist
+from .roster import ensure_schema
 from . import homework_marker as marker
 
 SUBMIT_INTERVAL = 6.2
@@ -51,7 +52,7 @@ _BATCH_PROFILE_COLUMNS = {"subject": "TEXT", "grade": "TEXT",
                           "task_type": "TEXT", "engine": "TEXT",
                           "essay_full_score": "INTEGER"}
 _PAGE_FIELDS = ("id,batch_id,position,name,status,job_id,error,reviewed,image_path,"
-                "width,height," + ",".join(_PROGRESS_COLUMNS))
+                "width,height,student_id," + ",".join(_PROGRESS_COLUMNS))
 _STATS = ("questions", "answers", "correct", "wrong", "unknown")
 _REGISTRY_LOCK = threading.RLock()
 _WORKERS: dict[str, tuple[str, threading.Thread]] = {}
@@ -175,6 +176,9 @@ class BatchService:
             for name, kind in _PROGRESS_COLUMNS.items():
                 if name not in existing:
                     db.execute(f"ALTER TABLE pages ADD COLUMN {name} {kind}")
+        # 班级/学生表与批次、页面的归属列（名单功能）
+        with self._db() as db:
+            ensure_schema(db)
         # 只在能取得执行锁时恢复，避免 rerun 将仍在运行的提交误判为中断。
         lock = self._try_execution_lock()
         if lock is not None:

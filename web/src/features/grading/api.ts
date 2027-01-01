@@ -206,6 +206,9 @@ export type PageInfo = {
   question_count: number | null
   cloud_status: 'WAIT' | 'RUN' | 'DONE' | 'FAIL' | null
   submitted_at: string | null
+  // 名单绑定：所属学生及其展示名（姓名 > 化名 > 学号）
+  student_id?: string | null
+  student_name?: string | null
 }
 
 export type Batch = BatchSummary & {
@@ -213,6 +216,8 @@ export type Batch = BatchSummary & {
   running: boolean
   // 同模式近期单页耗时中位数，用来估算剩余时间
   eta_seconds: number
+  class_id?: string | null
+  class_name?: string | null
 }
 
 // 单次作业学情报告（app/learning_report.py）；只反映本次作业，不做长期推断
