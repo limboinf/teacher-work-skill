@@ -10,6 +10,7 @@ import {
   type PaperVersion,
   type TemplateQuestion,
 } from '../answer-key-api'
+import { gradingApi, type BatchSummary } from '../api'
 import { PaperDetail } from './paper-detail'
 
 vi.mock('@tanstack/react-router', () => ({
@@ -114,6 +115,7 @@ const show = () =>
 
 beforeEach(() => {
   vi.restoreAllMocks()
+  vi.spyOn(gradingApi, 'listBatches').mockResolvedValue([])
   useAuthStore.getState().auth.setSession({
     user: {
       id: 'u1',
@@ -217,6 +219,58 @@ describe('PaperDetail', () => {
     await expect
       .element(screen.getByText(/已确认 v1，可以绑定到批次了/))
       .toBeInTheDocument()
+  })
+
+  it('imports a photographed answer sheet from a finished batch', async () => {
+    const sheet: BatchSummary = {
+      owner_user_id: 'u1',
+      owner_name: '王老师',
+      can_edit: true,
+      id: 'b1',
+      title: '第三单元答案卷',
+      created_at: '2027-01-01T09:00:00',
+      mode: 'standard',
+      total: 1,
+      done: 1,
+      failed: 0,
+      pending: 0,
+    }
+    vi.spyOn(gradingApi, 'listBatches').mockResolvedValue([
+      sheet,
+      { ...sheet, id: 'b2', title: '还没批完', done: 0 },
+    ])
+    vi.spyOn(paperApi, 'getPaper').mockResolvedValue({
+      ...paper,
+      latest_version: 1,
+      versions: [{ ...version }],
+    })
+    const importSpy = vi
+      .spyOn(paperApi, 'importFromBatch')
+      .mockResolvedValue(version)
+    const screen = await show()
+    await userEvent.click(screen.getByRole('tab', { name: '新建草稿' }))
+    await expect
+      .element(screen.getByRole('button', { name: '导入为草稿' }))
+      .toBeDisabled()
+    // 只列出已批完的批次
+    await userEvent.click(screen.getByRole('combobox', { name: '答案卷批次' }))
+    await expect
+      .element(screen.getByRole('option', { name: '第三单元答案卷 · 1/1 页' }))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('option', { name: /还没批完/ }))
+      .not.toBeInTheDocument()
+    await userEvent.click(
+      screen.getByRole('option', { name: '第三单元答案卷 · 1/1 页' })
+    )
+    await userEvent.click(screen.getByRole('button', { name: '导入为草稿' }))
+    await vi.waitFor(() => expect(importSpy).toHaveBeenCalledWith('pp1', 'b1'))
+    await expect
+      .element(screen.getByText(/已从答案卷导入 2 道题/))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('textbox', { name: '第 1 题认可答案' }))
+      .toHaveValue('B')
   })
 
   it('shows the confirmed version read-only with its history', async () => {

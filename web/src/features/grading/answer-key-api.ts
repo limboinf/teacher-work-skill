@@ -187,6 +187,12 @@ export const paperApi = {
       `/api/papers/${paperId}/versions/${versionId}/confirm`,
       { method: 'POST' }
     ),
+  // 拍照上传的标准答案卷：先当普通批次识别，再把识别结果导入为草稿
+  importFromBatch: (paperId: string, batchId: string) =>
+    request<PaperVersion>(
+      `/api/papers/${paperId}/versions/from-batch`,
+      json('POST', { batch_id: batchId })
+    ),
   parseAnswers: (text: string) =>
     request<{
       slots: {

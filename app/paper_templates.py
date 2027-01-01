@@ -20,6 +20,7 @@ from .grading_rules import RULE_TYPES, validate_rule
 SCHEMA_VERSION = 2
 STATES = ("draft", "confirmed")
 MAX_TITLE = 100
+MAX_SUMMARY = 200
 _PATH_RE = re.compile(r"^\s*(?:[(（]?([0-9一二三四五六七八九十]+)[)）.、．]?)\s*")
 
 
@@ -80,6 +81,41 @@ def guess_rule(answer: str) -> dict:
             rule["allowed_unit_factors"] = {unit: "1"}
         return rule
     return {"type": "text_set", "ignore_case": True, "ignore_space": True, "ignore_punct": False}
+
+
+def template_from_results(paper: dict, results: list[dict]) -> dict:
+    """把一份已识别的标准答案卷（批次里各页的 result）转成模板草稿。
+
+    拍照上传答案卷 → 走普通批改识别 → 一键导入：题干用云端标题，题号取卷面印刷题号，
+    每空的认可答案是识别到的手写内容，规则按答案形态猜（老师在编辑里可改）。
+    没有识别到手写内容的题不进模板；同一题号同一答案出现多次（答案卷重复上传）只保留一份。
+    """
+    from .answer_matching import printed_path
+    questions: list[dict] = []
+    seen: set[tuple] = set()
+    for result in results or []:
+        pages = result.get("pages") if isinstance(result, dict) else None
+        for page in pages or ([result] if isinstance(result, dict) else []):
+            for q in (page or {}).get("questions") or []:
+                answers = [a for a in (q.get("answers") or []) if str(a.get("handwriting") or "").strip()]
+                if not answers:
+                    continue
+                title = str(q.get("title") or "").strip()
+                path = printed_path(title) or [str(q.get("index") or len(questions) + 1)]
+                texts = [a["handwriting"].strip() for a in answers]
+                key = (tuple(path), title, tuple(texts))
+                if key in seen:
+                    continue
+                seen.add(key)
+                n = len(questions) + 1
+                slots = [{"slot_id": f"q{n}.{si}", "accepted_answers": [text], "rule": guess_rule(text),
+                          "scoring_mode": "scored", "max_score": "1"} for si, text in enumerate(texts)]
+                questions.append({"question_id": f"q{n}", "display_path": path, "question_summary": title[:MAX_SUMMARY],
+                                  "question_type": q.get("type") or None, "expected_slots": len(slots), "slots": slots})
+    if not questions:
+        raise ValueError("这份答卷里没有识别到手写答案，不能作为标准答案")
+    return normalize_template({"schema_version": 2, "name": paper["name"], "edition": paper.get("edition"), "questions": questions},
+                              paper_id=paper["paper_id"], state="draft")
 
 
 def normalize_template(doc: dict, *, paper_id: str | None = None, state: str = "draft") -> dict:

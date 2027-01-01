@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   ArrowLeft,
+  Camera,
   CheckCircle2,
   ClipboardPaste,
   Loader2,
@@ -39,6 +40,7 @@ import {
   type RuleType,
   type TemplateQuestion,
 } from '../answer-key-api'
+import { gradingApi, gradingKey } from '../api'
 
 // 模板编辑：粘贴答案生成草稿，逐行修正答案、规则与分值，保存草稿后确认成不可变版本
 export function PaperDetail({ paperId }: { paperId: string }) {
@@ -51,6 +53,12 @@ export function PaperDetail({ paperId }: { paperId: string }) {
     queryClient.invalidateQueries({ queryKey: paperKey('detail', paperId) })
   const [questions, setQuestions] = useState<TemplateQuestion[] | null>(null)
   const [paste, setPaste] = useState('')
+  const [sourceBatch, setSourceBatch] = useState('')
+  const batches = useQuery({
+    queryKey: gradingKey('batches', 'answer-sheet'),
+    queryFn: () => gradingApi.listBatches(),
+  })
+  const finished = (batches.data ?? []).filter((b) => b.done > 0)
   const parse = useMutation({
     mutationFn: () => paperApi.parseAnswers(paste),
     onSuccess: ({ slots }) => {
@@ -78,6 +86,17 @@ export function PaperDetail({ paperId }: { paperId: string }) {
         }))
       )
       toast.success(`已解析 ${slots.length} 道题，请补题干摘要并核对规则`)
+    },
+    onError: (e) => toast.error(e.message),
+  })
+  const importBatch = useMutation({
+    mutationFn: () => paperApi.importFromBatch(paperId, sourceBatch),
+    onSuccess: async (version) => {
+      setQuestions(version.template.questions.map(cloneQuestion))
+      toast.success(
+        `已从答案卷导入 ${version.template.questions.length} 道题，请核对规则`
+      )
+      await invalidate()
     },
     onError: (e) => toast.error(e.message),
   })
@@ -261,6 +280,42 @@ export function PaperDetail({ paperId }: { paperId: string }) {
                     基于当前版本修改
                   </Button>
                 )}
+              </div>
+            </div>
+          )}
+
+          {!questions && (
+            <div className='space-y-2 rounded-lg border bg-muted/30 p-4'>
+              <Label className='flex items-center gap-2 text-sm'>
+                <Camera className='size-4' /> 从已识别的答案卷导入
+              </Label>
+              <p className='text-xs text-muted-foreground'>
+                把标准答案卷拍照或上传成一个批次，批改完成后选它导入：题干和题号取自识别结果，每题手写内容成为认可答案。
+              </p>
+              <div className='flex flex-wrap gap-2'>
+                <Select value={sourceBatch} onValueChange={setSourceBatch}>
+                  <SelectTrigger aria-label='答案卷批次' className='w-72'>
+                    <SelectValue placeholder='选择已批改完成的批次' />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {finished.map((b) => (
+                      <SelectItem key={b.id} value={b.id}>
+                        {b.title} · {b.done}/{b.total} 页
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  onClick={() => importBatch.mutate()}
+                  disabled={!sourceBatch || importBatch.isPending}
+                >
+                  {importBatch.isPending ? (
+                    <Loader2 className='animate-spin' />
+                  ) : (
+                    <Camera />
+                  )}
+                  导入为草稿
+                </Button>
               </div>
             </div>
           )}

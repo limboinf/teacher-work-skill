@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import os
 from pathlib import Path
 import time
@@ -25,7 +26,7 @@ from .llm_review import reviewer_from_env
 from .report_exports import crop_image, export_marked_images, pdf_from_images, safe_name, zip_marked_images
 from .roster import RosterService, mistakes_html
 from .answer_key import AnswerKeyService
-from .paper_templates import TemplateStore, parse_answer_text
+from .paper_templates import TemplateStore, parse_answer_text, template_from_results
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -768,6 +769,10 @@ class BindBody(BaseModel):
     paper_version_id: str
 
 
+class BatchBody(BaseModel):
+    batch_id: str
+
+
 class PreviewBody(BaseModel):
     paper_version_id: str | None = None
 
@@ -801,6 +806,31 @@ def create_version(paper_id: str, body: TemplateBody, identity: Identity = Depen
     doc = {"name": body.name, "edition": body.edition, "questions": body.questions}
     return _key_or_404(templates.create_draft, paper_id, doc, created_by=identity.user_id,
                        school_id=identity.school_id, owner_user_id=identity.user_id)
+
+
+@app.post("/api/papers/{paper_id}/versions/from-batch")
+def create_version_from_batch(paper_id: str, body: BatchBody, identity: Identity = Depends(teacher_identity)):
+    """拍照上传的标准答案卷：先当普通批次识别，再把这个批次的识别结果导入为模板草稿。"""
+    paper = _key_or_404(templates.get_paper, paper_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    try:
+        with service._db() as db:
+            service._owned_batch(db, body.batch_id, identity.school_id, identity.user_id)
+            rows = db.execute("SELECT result FROM pages WHERE batch_id=? AND result IS NOT NULL ORDER BY position",
+                              (body.batch_id,)).fetchall()
+    except ValueError as error:
+        raise HTTPException(404, str(error)) from None
+    results = []
+    for row in rows:
+        try:
+            results.append(json.loads(row["result"] or "null") or {})
+        except (TypeError, ValueError):
+            continue
+    try:
+        doc = template_from_results(paper, results)
+        return _key_or_404(templates.create_draft, paper_id, doc, created_by=identity.user_id,
+                           school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
 
 
 @app.post("/api/papers/{paper_id}/versions/{version_id}/confirm")

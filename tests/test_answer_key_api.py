@@ -109,7 +109,17 @@ class AnswerKeyAPITests(unittest.TestCase):
         current = self.session.get(f"/api/batches/{batch}/answer-key").json()
         self.assertEqual(current["snapshot"]["paper_version_id"], self.version)
 
-    def test_3_tenants_and_tokens(self):
+    def test_3_import_answer_sheet_from_batch(self):
+        paper = self.session.post("/api/papers", json={"name": "答案卷导入"}).json()["paper_id"]
+        # 别的学校的批次不能导
+        self.assertEqual(self.other.post(f"/api/papers/{paper}/versions/from-batch", json={"batch_id": self.batch}).status_code, 404)
+        imported = self.session.post(f"/api/papers/{paper}/versions/from-batch", json={"batch_id": self.batch})
+        self.assertEqual(imported.status_code, 200, imported.text)
+        qs = imported.json()["template"]["questions"]
+        self.assertEqual([(q["display_path"], q["slots"][0]["accepted_answers"]) for q in qs], [(["4"], ["B"])])
+        self.assertEqual(imported.json()["state"], "draft")
+
+    def test_4_tenants_and_tokens(self):
         self.assertEqual(self.other.get("/api/papers").json(), [])
         self.assertEqual(self.other.get(f"/api/papers/{self.paper}").status_code, 404)
         self.assertEqual(self.other.post(f"/api/batches/{self.batch}/answer-key/preview", json={}).status_code, 404)

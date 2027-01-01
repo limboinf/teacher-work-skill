@@ -12,7 +12,7 @@ from app.answer_key import AnswerKeyService
 from app.answer_matching import match_paper, printed_path
 from app.batch_service import BatchService
 from app import grading_rules as rules
-from app.paper_templates import TemplateStore, parse_answer_text
+from app.paper_templates import TemplateStore, parse_answer_text, template_from_results
 
 
 def png():
@@ -93,6 +93,26 @@ class TemplateTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_template_from_recognized_answer_sheet(self):
+        # 拍照上传的标准答案卷：识别结果里每题的手写内容成为认可答案，没识别到手写的题不进模板
+        results = [{"pages": [{"questions": [
+            {"index": "4", "type": "选择题", "title": "4. 下列等式中是一元一次方程的是（ ）。",
+             "answers": [answer("B"), answer("", is_correct=None)]},
+            {"index": "5", "type": "计算题", "title": "5. 计算 $\\frac{1}{2}$",
+             "answers": [answer("0.5")]},
+            {"index": "6", "type": "解答题", "title": "6. 解方程", "answers": []},
+        ]}]}]
+        paper = {"paper_id": "pp1", "name": "第三单元", "edition": "A"}
+        doc = template_from_results(paper, results)
+        self.assertEqual(doc["name"], "第三单元")
+        self.assertEqual([q["display_path"] for q in doc["questions"]], [["4"], ["5"]])
+        self.assertEqual(doc["questions"][0]["question_summary"], "4. 下列等式中是一元一次方程的是（ ）。")
+        self.assertEqual(doc["questions"][0]["slots"][0]["accepted_answers"], ["B"])
+        self.assertEqual(doc["questions"][0]["slots"][0]["rule"]["type"], "single_choice")
+        self.assertEqual(doc["questions"][1]["slots"][0]["rule"]["type"], "numeric")
+        with self.assertRaises(ValueError):
+            template_from_results(paper, [{"pages": [{"questions": [{"title": "1. 空", "answers": [answer("")]}]}]}])
 
     def test_parse_answer_text_and_guess_rules(self):
         slots = parse_answer_text("3 B\n(4) 0.5 m\n二、3 对\n1(1) 相等\n7 ACD\n\n# 注释")
