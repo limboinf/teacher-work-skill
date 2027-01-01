@@ -73,7 +73,7 @@ claude mcp add teacher-work -- python -m app.mcp_stdio
 ```toml
 [mcp_servers.teacher-work]
 url = "https://你的域名/mcp"
-bearer_token = "twt_xxx"            # 或用 bearer_token_env_var = "TEACHER_WORK_TOKEN"
+http_headers = { Authorization = "Bearer twt_xxx" }   # 或用 bearer_token_env_var = "TEACHER_WORK_TOKEN"
 
 # stdio 版本：
 # [mcp_servers.teacher-work]
