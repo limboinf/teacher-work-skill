@@ -70,9 +70,9 @@ describe('Teacher login', () => {
     expect(useAuthStore.getState().auth.csrfToken).toBe('csrf1')
   })
   it.each([
-    ['school_admin', '/grading'],
+    ['school_admin', '/'],
     ['platform_admin', '/admin'],
-    ['teacher', '/grading'],
+    ['teacher', '/'],
   ] as const)('opens the correct home after %s signs in', async (role, to) => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(

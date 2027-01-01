@@ -2,6 +2,7 @@ import {
   ClipboardCheck,
   FileCheck2,
   KeyRound,
+  LayoutDashboard,
   Library,
   Palette,
   Settings,
@@ -14,10 +15,11 @@ import { type NavGroup } from '../types'
 
 const teacherNavGroups: NavGroup[] = [
   {
-    title: '批改',
+    title: '教学工作台',
     items: [
+      { title: '今日工作台', url: '/', icon: LayoutDashboard },
+      { title: '我的班级', url: '/classes', icon: Users },
       { title: '作业批改', url: '/grading', icon: ClipboardCheck },
-      { title: '班级与名单', url: '/classes', icon: Users },
       { title: '答案模板', url: '/papers', icon: FileCheck2 },
       { title: '我的资料', url: '/library', icon: Library },
     ],

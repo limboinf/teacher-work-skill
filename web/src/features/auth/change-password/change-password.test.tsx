@@ -64,7 +64,7 @@ describe('Initial password change', () => {
     await userEvent.fill(screen.getByLabelText('再次输入新密码'), 'newpass1')
     await userEvent.click(screen.getByRole('button', { name: '保存新密码' }))
     await vi.waitFor(() =>
-      expect(navigate).toHaveBeenCalledWith({ to: '/grading', replace: true })
+      expect(navigate).toHaveBeenCalledWith({ to: '/', replace: true })
     )
     expect(fetcher).toHaveBeenCalledWith(
       '/api/auth/change-password',

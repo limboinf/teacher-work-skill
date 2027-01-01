@@ -36,8 +36,8 @@ describe('Cookie session identity', () => {
     expect(homeFor({ ...user, must_change_password: true })).toBe(
       '/change-password'
     )
-    expect(homeFor(user)).toBe('/grading')
-    expect(homeFor({ ...user, role: 'school_admin' })).toBe('/grading')
+    expect(homeFor(user)).toBe('/')
+    expect(homeFor({ ...user, role: 'school_admin' })).toBe('/')
     expect(homeFor({ ...user, role: 'platform_admin' })).toBe('/admin')
   })
   it('allows the school administrator to teach and manage, while separating other roles', () => {

@@ -38,7 +38,7 @@ export const homeFor = (user: AuthUser) =>
     ? '/change-password'
     : user.role === 'platform_admin'
       ? '/admin'
-      : '/grading'
+      : '/'
 
 export function clearPrivateDrafts() {
   try {

@@ -22,7 +22,8 @@ describe('role navigation and grading access', () => {
     const urls = navGroupsFor(user).flatMap((group) =>
       group.items.map((item) => item.url)
     )
-    expect(urls).not.toContain('/')
+    expect(urls).toContain('/')
+    expect(urls).toContain('/classes')
     expect(urls).toContain('/grading')
     expect(urls).toContain('/admin')
     expect(
