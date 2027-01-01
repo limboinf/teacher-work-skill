@@ -90,10 +90,20 @@ def _labels(question) -> list[str]:
 
 def _verdict(answer) -> str:
     value = answer.get("is_correct")
-    return "correct" if value is True else "wrong" if value is False else "unknown"
+    if value is True:
+        return "correct"
+    if value is False:
+        return "wrong"
+    return "partial" if value == "partial" else "unknown"
 
 
-def _ratio(correct: int, total: int):
+def _credit(state: str) -> float:
+    """得分系数：半对 0.5。"""
+    return 1.0 if state == "correct" else 0.5 if state == "partial" else 0.0
+
+
+def _ratio(correct, total: int):
+    """得分率（correct 可含半对的 0.5）。"""
     return round(correct / total, 4) if total else None
 
 
@@ -583,10 +593,9 @@ class RosterService:
                     continue
                 summary["answers"] += 1
                 student["total"] += 1
-                if state == "correct":
-                    summary["correct"] += 1
-                    student["correct"] += 1
-                else:
+                summary["correct"] += _credit(state)
+                student["correct"] += _credit(state)
+                if state != "correct":
                     summary["wrong"] += 1
                     student["wrong"] += 1
                 for label in _labels(question) or ["未标注"]:
@@ -596,9 +605,8 @@ class RosterService:
                     point["total"] += 1
                     weak["total"] += 1
                     point["students"][sid]["total"] += 1
-                    if state == "correct":
-                        point["correct"] += 1
-                    else:
+                    point["correct"] += _credit(state)
+                    if state != "correct":
                         point["wrong"] += 1
                         weak["wrong"] += 1
                         point["students"][sid]["wrong"] += 1
@@ -637,12 +645,16 @@ class RosterService:
                 if state == "unknown":
                     continue
                 summary["answers"] += 1
-                summary["correct" if state == "correct" else "wrong"] += 1
+                summary["correct"] += _credit(state)
+                if state != "correct":
+                    summary["wrong"] += 1
                 for label in labels:
                     point = points.setdefault(label, {"label": label, "total": 0, "correct": 0, "wrong": 0})
                     point["total"] += 1
-                    point["correct" if state == "correct" else "wrong"] += 1
-                if state == "wrong":
+                    point["correct"] += _credit(state)
+                    if state != "correct":
+                        point["wrong"] += 1
+                if state != "correct":
                     mistakes.append({
                         "batch_id": batch["id"], "batch_title": batch["title"], "created_at": batch["created_at"],
                         "page_id": page.get("page_id"), "page_name": page.get("image_name") or page.get("page_name") or "",

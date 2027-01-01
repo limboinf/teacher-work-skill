@@ -44,7 +44,7 @@ class CanvasPersistenceTests(unittest.TestCase):
         self.assertIs(answer["ai_is_correct"], False)
         self.assertTrue(answer["reviewed"])
         self.assertEqual(answer["teacher_comment"], "原有批语")
-        self.assertEqual(restored["stats"], {"questions": 2, "answers": 4, "correct": 1, "wrong": 1, "unknown": 2})
+        self.assertEqual(restored["stats"], {"questions": 2, "answers": 4, "correct": 1, "wrong": 1, "partial": 0, "unknown": 2})
         self.assertEqual(self.service.combined_result(self.batch_id)["pages"][0]["teacher_annotations"], [stroke()])
 
     def test_mark_placement_persists_without_touching_verdicts(self):

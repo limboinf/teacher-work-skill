@@ -26,9 +26,11 @@ import {
   type GradeId,
   type GradingProfile,
   type LlmSummary,
+  type ErrorType,
   type MarkPlacement,
   type Question,
   type ReviewSummary,
+  type Verdict,
 } from '../api'
 import { AnswerReviewCard } from './answer-review-card'
 import { EssayReviewCard } from './essay-review-card'
@@ -48,14 +50,16 @@ type QuestionPanelProps = {
   pageId?: string
   onPlaceText?: (text: string) => void
   questions: Question[]
-  verdictOf: (questionIndex: number, answerIndex: number) => boolean | null
+  verdictOf: (questionIndex: number, answerIndex: number) => Verdict
   markOf: (questionIndex: number, answerIndex: number) => MarkPlacement
   commentOf: (questionIndex: number, answerIndex: number) => string
   isConfirmed: (questionIndex: number, answerIndex: number) => boolean
   bulkConfirmable?: number
   selectedAnswer: string | null
   onSelect: (key: string) => void
-  onSetVerdict: (qi: number, ai: number, value: boolean | null) => void
+  onSetVerdict: (qi: number, ai: number, value: Verdict) => void
+  onSetErrorType?: (qi: number, ai: number, value: ErrorType | null) => void
+  errorTypeOf?: (qi: number, ai: number) => ErrorType | null
   onSetMark: (qi: number, ai: number, mark: MarkPlacement) => void
   onSetComment: (qi: number, ai: number, text: string) => void
   onConfirm: (qi: number, ai: number) => void
@@ -97,6 +101,8 @@ export function QuestionPanel({
   selectedAnswer,
   onSelect,
   onSetVerdict,
+  onSetErrorType,
+  errorTypeOf,
   onSetMark,
   onSetComment,
   onConfirm,
@@ -379,6 +385,12 @@ export function QuestionPanel({
                       onSetComment={(text) => onSetComment(qi, ai, text)}
                       onConfirm={() => onConfirm(qi, ai)}
                       onAdoptLlm={() => onAdoptLlm(qi, ai)}
+                      errorType={errorTypeOf?.(qi, ai) ?? a.error_type ?? null}
+                      onSetErrorType={
+                        onSetErrorType
+                          ? (value) => onSetErrorType(qi, ai, value)
+                          : undefined
+                      }
                     >
                       {!a.box.length ? (
                         <p className='text-xs text-amber-600'>

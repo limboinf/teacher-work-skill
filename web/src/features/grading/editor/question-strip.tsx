@@ -12,6 +12,7 @@ import {
   type Answer,
   type PageInfo,
   type Question,
+  type Verdict,
   type VerdictChange,
   gradingApi,
   gradingKey,
@@ -24,7 +25,7 @@ import { verdictKey } from './use-editor-state'
 // 按题横向复核：选一道题，横向浏览全班这道题的作答截图，批量确认或改判。
 
 type Pending = {
-  verdicts: Record<string, boolean | null>
+  verdicts: Record<string, Verdict>
   comments: Record<string, string>
   confirms: Record<string, true>
 }
@@ -125,7 +126,7 @@ export function QuestionStrip({
       ...prev,
       [entry.page.id]: patch(prev[entry.page.id] ?? emptyPending()),
     }))
-  const setVerdict = (entry: Entry, value: boolean | null) =>
+  const setVerdict = (entry: Entry, value: Verdict) =>
     update(entry, (p) => ({
       ...p,
       verdicts: { ...p.verdicts, [verdictKey(entry.qi, entry.ai)]: value },

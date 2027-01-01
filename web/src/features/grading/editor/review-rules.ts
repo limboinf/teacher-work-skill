@@ -1,18 +1,25 @@
-import { type Answer, type Point } from '../api'
+import { type Answer, type Point, type Verdict } from '../api'
 
 // 复核台的共享判定规则：哪些作答需要人看、哪些可以直接批量确认。
 
-export const verdictText = (v: boolean | null) =>
-  v === true ? '对' : v === false ? '错' : '待定'
+export const verdictText = (v: Verdict) =>
+  v === true ? '对' : v === false ? '错' : v === 'partial' ? '半对' : '待定'
 
-export const needsReview = (answer: Answer, value: boolean | null) =>
+// 得分系数：对 1、半对 0.5、错/待定 0
+export const scoreOf = (v: Verdict) =>
+  v === true ? 1 : v === 'partial' ? 0.5 : 0
+
+export const fmtScore = (v: number) =>
+  Number.isInteger(v) ? String(v) : v.toFixed(1)
+
+export const needsReview = (answer: Answer, value: Verdict) =>
   Boolean(answer.needs_review) ||
   value === null ||
   answer.llm_review?.agree === false ||
   (answer.review_flags?.length ?? 0) > 0
 
 // 高置信度：判定明确、没有任何系统标记，LLM 若复核过则置信度须为 high
-export const isHighConfidence = (answer: Answer, value: boolean | null) =>
+export const isHighConfidence = (answer: Answer, value: Verdict) =>
   value !== null &&
   !needsReview(answer, value) &&
   answer.llm_review?.confidence !== 'low' &&

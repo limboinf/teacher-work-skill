@@ -212,7 +212,7 @@ export function Toolbar({ settings, onChange }: ToolbarProps) {
               value={settings.size}
               onChange={(e) => set({ size: Number(e.target.value) })}
               aria-label={`笔画粗细（当前 ${settings.size}）`}
-              className='h-20 w-6 cursor-pointer accent-primary [writing-mode:vertical-lr] [direction:rtl]'
+              className='h-20 w-6 cursor-pointer accent-primary [direction:rtl] [writing-mode:vertical-lr]'
             />
           </div>
         </TooltipTrigger>

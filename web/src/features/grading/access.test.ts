@@ -47,12 +47,10 @@ describe('role navigation and grading access', () => {
       false
     )
     expect(canEditBatch(undefined)).toBe(false)
-    useAuthStore
-      .getState()
-      .auth.setSession({
-        user: { ...user, role: 'platform_admin' },
-        csrf_token: 'csrf',
-      })
+    useAuthStore.getState().auth.setSession({
+      user: { ...user, role: 'platform_admin' },
+      csrf_token: 'csrf',
+    })
     expect(canEditBatch({ owner_user_id: user.id, can_edit: true })).toBe(false)
   })
 })

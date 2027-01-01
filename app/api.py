@@ -329,6 +329,10 @@ class RetryRequest(BaseModel):
     allow_resubmit: bool = False
 
 
+class JointRequest(BaseModel):
+    page_ids: list[str]
+
+
 @app.post("/api/pages/{page_id}/retry")
 def retry_page(page_id: str, body: RetryRequest, identity: Identity = Depends(teacher_identity)):
     page = _page_or_404(page_id, identity)
@@ -337,6 +341,18 @@ def retry_page(page_id: str, body: RetryRequest, identity: Identity = Depends(te
     except ValueError as error:
         raise HTTPException(409, str(error)) from None
     return {"running": service.enqueue(page["batch_id"])}
+
+
+@app.post("/api/batches/{batch_id}/joint")
+def grade_jointly(batch_id: str, body: JointRequest, identity: Identity = Depends(teacher_identity)):
+    """多图联合批改：把几页合成一个任务（单题跨页），结果按页拆回。"""
+    _batch_or_404(batch_id, identity)
+    try:
+        return service.grade_jointly(batch_id, body.page_ids, school_id=identity.school_id,
+                                     owner_user_id=identity.user_id)
+    except ValueError as error:
+        code = 404 if "不存在" in str(error) else 409
+        raise HTTPException(code, str(error)) from None
 
 
 @app.get("/api/pages/{page_id}/image")
@@ -414,12 +430,13 @@ def save_essay_review(page_id: str, body: EssayReviewUpdate,
 
 
 class VerdictChange(BaseModel):
-    """一次复核动作：改判（is_correct 可为 null=待定）、仅确认、写批语可任意组合。"""
+    """一次复核动作：改判（is_correct 为 true/false/"partial"/null=待定）、仅确认、写批语、改错因可任意组合。"""
     question_index: int
     answer_index: int
-    is_correct: bool | None = None
+    is_correct: bool | str | None = None
     confirm: bool = False
     teacher_comment: str | None = None
+    error_type: str | None = None
 
 
 class MarkChange(BaseModel):

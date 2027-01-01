@@ -61,8 +61,13 @@ def crop_box(points, width, height, *, scale=2.2, min_w=160, min_h=120):
 
 
 def _verdict(answer):
+    """四态：correct / wrong / partial / unknown（半对来自老师改判）。"""
     value = answer.get("is_correct")
-    return "correct" if value is True else "wrong" if value is False else "unknown"
+    if value is True:
+        return "correct"
+    if value is False:
+        return "wrong"
+    return "partial" if value == "partial" else "unknown"
 
 
 def _coverage(result, batch, pages):
@@ -101,7 +106,8 @@ def build_learning_report(result, batch=None):
     """返回可 JSON 序列化的报告；正确率只使用当前已判定作答。"""
     result = result or {}
     pages = _items(result.get("pages"))
-    totals = dict.fromkeys(("pages", "questions", "answers", "correct", "wrong", "unknown", "reviewed"), 0)
+    totals = dict.fromkeys(("pages", "questions", "answers", "correct", "wrong", "partial", "unknown", "reviewed"), 0)
+    error_types: dict[str, int] = {}
     totals["pages"] = len(pages)
     points, wrong, unknown, comments = {}, [], [], []
     untagged, empty_questions, rows = [], [], []
@@ -118,7 +124,7 @@ def build_learning_report(result, batch=None):
                    "page_id": _text(page.get("page_id")), "image_name": _text(page.get("image_name")),
                    "index": _text(question.get("index") or question_number), "type": _text(question.get("type")),
                    "title": _text(question.get("title")), "right_answer": _text(question.get("right_answer")),
-                   "knowledge_points": labels, "correct": 0, "wrong": 0, "unknown": 0, "total": 0,
+                   "knowledge_points": labels, "correct": 0, "wrong": 0, "partial": 0, "unknown": 0, "total": 0,
                    "wrong_examples": []}
             rows.append(row)
             if not labels:
@@ -144,8 +150,15 @@ def build_learning_report(result, batch=None):
                     "teacher_comment": _text(answer.get("teacher_comment")),
                     "reviewed": reviewed, "knowledge_points": labels,
                 }
+                if state == "partial":
+                    evidence_partial = {**evidence, "partial": True}
+                    wrong.append(evidence_partial)
+                    if answer.get("error_type"):
+                        error_types[answer["error_type"]] = error_types.get(answer["error_type"], 0) + 1
                 if state == "wrong":
                     wrong.append(evidence)
+                    if answer.get("error_type"):
+                        error_types[answer["error_type"]] = error_types.get(answer["error_type"], 0) + 1
                     if len(row["wrong_examples"]) < CHECKLIST_EXAMPLES:
                         row["wrong_examples"].append({
                             "answer_index": answer_number,
@@ -157,8 +170,8 @@ def build_learning_report(result, batch=None):
                 if evidence["teacher_comment"]:
                     comments.append({"reference": evidence["reference"],
                                      "teacher_comment": evidence["teacher_comment"]})
-            # 一题多空仍是一题；混合状态先报告错误，再报告尚未判定。
-            question_state = "wrong" if "wrong" in states else "unknown" if not states or "unknown" in states else "correct"
+            # 一题多空仍是一题；混合状态先报告错误（含半对），再报告尚未判定。
+            question_state = "wrong" if "wrong" in states or "partial" in states else "unknown" if not states or "unknown" in states else "correct"
             for label in labels:
                 point = points.setdefault(label, {"name": label, "questions": 0, "correct": 0,
                                                   "wrong": 0, "unknown": 0, "references": []})
@@ -166,10 +179,11 @@ def build_learning_report(result, batch=None):
                 point[question_state] += 1
                 point["references"].append(question_ref)
     coverage = _coverage(result, batch, pages)
-    judged = totals["correct"] + totals["wrong"]
-    accuracy = totals["correct"] / judged if judged else None
+    judged = totals["correct"] + totals["wrong"] + totals["partial"]
+    # 半对按 0.5 计入得分率
+    accuracy = (totals["correct"] + totals["partial"] * 0.5) / judged if judged else None
     summary = (f"本次已纳入{totals['questions']}题、{totals['answers']}份作答："
-               f"正确{totals['correct']}份，错误{totals['wrong']}份，未判定{totals['unknown']}份。")
+               f"正确{totals['correct']}份，错误{totals['wrong']}份，半对{totals['partial']}份，未判定{totals['unknown']}份。")
     summary += f"已判定作答正确率为{accuracy:.1%}。" if accuracy is not None else "暂无已判定作答，暂不计算正确率。"
     if coverage["failed"] or coverage["pending"]:
         summary += f"另有{coverage['failed']}张图片失败、{coverage['pending']}张图片未完成，尚未纳入表现统计。"
@@ -209,6 +223,7 @@ def build_learning_report(result, batch=None):
             "knowledge_points": knowledge_points, "wrong_answers": wrong,
             "unknown_answers": unknown, "teacher_comments": comments,
             "untagged_questions": untagged, "recommendations": recommendations,
+            "error_types": error_types,
             "questions": questions,
             "review": {"reviewed": totals["reviewed"],
                        "unreviewed": totals["answers"] - totals["reviewed"],

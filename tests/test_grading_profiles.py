@@ -331,7 +331,7 @@ class GradingProfileUnitTests(unittest.TestCase):
             ],
         }
         result = marker.normalize_essay_result(raw, [("essay.png", "")], width=600, height=800, subject_label="语文")
-        self.assertEqual(result["stats"], {"questions": 3, "answers": 3, "correct": 1, "wrong": 1, "unknown": 1})
+        self.assertEqual(result["stats"], {"questions": 3, "answers": 3, "correct": 1, "wrong": 1, "partial": 0, "unknown": 1})
         questions = result["pages"][0]["questions"]
         self.assertEqual(questions[0]["answers"][0]["is_correct"], False)
         self.assertEqual(questions[0]["answers"][0]["box"], [(10, 20), (210, 20), (210, 60), (10, 60)])

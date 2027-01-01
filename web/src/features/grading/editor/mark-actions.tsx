@@ -1,28 +1,47 @@
-import { Check, Eye, EyeOff, HelpCircle, Undo2, X } from 'lucide-react'
+import {
+  Check,
+  CircleDashed,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  Undo2,
+  X,
+} from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Separator } from '@/components/ui/separator'
-import { type MarkPlacement } from '../api'
+import { type MarkPlacement, type Verdict } from '../api'
 
 type MarkActionsProps = {
   left: number
   top: number
   below: boolean
-  verdict: boolean | null
+  verdict: Verdict
   mark: MarkPlacement
-  onVerdict: (value: boolean | null) => void
+  onVerdict: (value: Verdict) => void
   onMark: (mark: MarkPlacement) => void
 }
 
-const verdicts = [
+const verdicts: {
+  value: Verdict
+  label: string
+  icon: typeof Check
+  on: string
+}[] = [
   { value: true, label: '对', icon: Check, on: 'bg-emerald-600 text-white' },
   { value: false, label: '错', icon: X, on: 'bg-red-600 text-white' },
+  {
+    value: 'partial',
+    label: '半对',
+    icon: CircleDashed,
+    on: 'bg-orange-500 text-white',
+  },
   {
     value: null,
     label: '待定',
     icon: HelpCircle,
     on: 'bg-amber-500 text-white',
   },
-] as const
+]
 
 // 选中某处作答后浮在答案上方：改判与“卷面标记怎么摆”放在一起，所见即所改
 export function MarkActions({

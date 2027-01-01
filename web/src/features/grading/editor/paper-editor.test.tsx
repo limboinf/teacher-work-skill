@@ -458,6 +458,84 @@ describe('read-only school grading detail', () => {
       )
     })
 
+    it('marks an answer half-correct, shows the score and sends "partial"', async () => {
+      const save = vi
+        .spyOn(gradingApi, 'saveCanvas')
+        .mockResolvedValue({ revision: 2 })
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          <PaperEditor pageId='page1' />
+        </QueryClientProvider>
+      )
+      // 第 4 处作答已复核为错：改成半对
+      await userEvent.click(screen.getByRole('button', { name: '半对' }).nth(3))
+      await expect.element(screen.getByText('半对 1')).toBeInTheDocument()
+      // 4 空各 1 分：对 1 + 错 0 + 错 0 + 半对 0.5 = 1.5 / 4
+      await expect.element(screen.getByText('得分 1.5/4')).toBeInTheDocument()
+      await expect
+        .element(screen.getByTestId('score'))
+        .toHaveTextContent('1.5/4')
+      await userEvent.click(screen.getByRole('button', { name: '保存批改' }))
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          'page1',
+          expect.objectContaining({
+            verdicts: [
+              { question_index: 0, answer_index: 3, is_correct: 'partial' },
+            ],
+          })
+        )
+      )
+    })
+
+    it('lets the teacher pick or clear an error reason on a wrong answer', async () => {
+      const save = vi
+        .spyOn(gradingApi, 'saveCanvas')
+        .mockResolvedValue({ revision: 2 })
+      vi.spyOn(gradingApi, 'getResult').mockResolvedValue({
+        ...fixture,
+        pages: [
+          {
+            ...fixture.pages[0],
+            questions: [
+              {
+                ...fixture.pages[0].questions[0],
+                answers: [
+                  answer({
+                    is_correct: false,
+                    error_type: 'calculation',
+                    error_type_label: '计算错误',
+                  }),
+                  answer({}),
+                ],
+              },
+            ],
+          },
+        ],
+      })
+      const screen = await render(
+        <QueryClientProvider client={new QueryClient()}>
+          <PaperEditor pageId='page1' />
+        </QueryClientProvider>
+      )
+      // AI 建议的计算错误回显在下拉里
+      const reason = screen.getByRole('combobox', { name: '错因' })
+      await expect.element(reason).toHaveTextContent('计算错误')
+      await userEvent.click(reason)
+      await userEvent.click(screen.getByRole('option', { name: '审题错误' }))
+      await userEvent.click(screen.getByRole('button', { name: '保存批改' }))
+      await vi.waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          'page1',
+          expect.objectContaining({
+            verdicts: [
+              { question_index: 0, answer_index: 0, error_type: 'misread' },
+            ],
+          })
+        )
+      )
+    })
+
     it('adopts the LLM verdict as a normal, traceable override', async () => {
       const save = vi
         .spyOn(gradingApi, 'saveCanvas')

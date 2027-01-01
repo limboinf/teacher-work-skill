@@ -25,6 +25,7 @@ import {
   type PathAnnotation,
   type Question,
   type TextAnnotation,
+  type Verdict,
 } from '../api'
 import {
   type InputPoint,
@@ -34,6 +35,13 @@ import {
   strokePath,
   translatePath,
 } from './ink'
+import {
+  obstaclesOf,
+  othersOf,
+  placeCheck,
+  placeGlyph,
+  type Box,
+} from './ink-placement'
 import { MarkActions } from './mark-actions'
 import { type ToolSettings } from './tools'
 import { verdictKey } from './use-editor-state'
@@ -44,7 +52,7 @@ type PaperStageProps = {
   readOnly?: boolean
   ref?: Ref<PaperStageHandle>
   imageUrl: string
-  // 作文建议分，以红笔写在卷面右上角（随 AI 图层显隐，导出图片时一并输出）
+  // 作文建议分 / 普通作业得分，以红笔写在卷面右上角（随 AI 图层显隐，导出图片时一并输出）
   scoreText?: string
   // 外部请求：下一次点击卷面时把给定文字放上去（补充发现一键落标）
   pendingTextRequest?: { id: string; text: string } | null
@@ -52,7 +60,7 @@ type PaperStageProps = {
   width: number
   height: number
   questions: Question[]
-  verdictOf: (questionIndex: number, answerIndex: number) => boolean | null
+  verdictOf: (questionIndex: number, answerIndex: number) => Verdict
   markOf: (questionIndex: number, answerIndex: number) => MarkPlacement
   items: Annotation[]
   settings: ToolSettings
@@ -61,7 +69,7 @@ type PaperStageProps = {
   selectedAnswer: string | null
   onSelectAnswer: (key: string | null) => void
   onCycleVerdict: (questionIndex: number, answerIndex: number) => void
-  onSetVerdict: (qi: number, ai: number, value: boolean | null) => void
+  onSetVerdict: (qi: number, ai: number, value: Verdict) => void
   onSetMark: (qi: number, ai: number, mark: MarkPlacement) => void
   onAddItem: (item: Annotation) => void
   onReplaceItem: (item: Annotation) => void
@@ -189,6 +197,8 @@ export function PaperStage(props: PaperStageProps) {
 
   // 未手动缩放时始终“适合宽度”，容器变化自动重算
   const view = customView ?? fitView(box, width, height)
+  // 批注避让用的障碍：本页全部题目框与作答框
+  const obstacles = useMemo(() => obstaclesOf(questions), [questions])
   const fit = () => setView(null)
 
   const zoomAt = (factor: number, cx = box.width / 2, cy = box.height / 2) =>
@@ -544,6 +554,9 @@ export function PaperStage(props: PaperStageProps) {
                   mark={props.markOf(qi, ai)}
                   selected={props.selectedAnswer === key}
                   draggable={aiInteractive}
+                  pageWidth={width}
+                  pageHeight={height}
+                  obstacles={obstacles}
                   onSelect={() => {
                     setSelectedItem(null)
                     props.onSelectAnswer(key)
@@ -756,8 +769,11 @@ function SelectionFrame({ item }: { item: Annotation }) {
 }
 
 type AiMarkProps = {
-  rect: { x: number; y: number; width: number; height: number }
-  verdict: boolean | null
+  rect: Box
+  verdict: Verdict
+  pageWidth: number
+  pageHeight: number
+  obstacles: Box[]
   mark: MarkPlacement
   selected: boolean
   draggable: boolean
@@ -766,7 +782,7 @@ type AiMarkProps = {
   onMove: (dx: number, dy: number) => void
 }
 
-// 判定标记：默认位置由答案区域决定（不靠模型猜坐标），老师可拖动或隐藏，判定本身不变
+// 判定标记：默认位置由答案区域 + 避让决定（不靠模型猜坐标），老师可拖动或隐藏，判定本身不变
 function AiMark({
   rect,
   verdict,
@@ -776,39 +792,42 @@ function AiMark({
   onSelect,
   onCycle,
   onMove,
+  pageWidth,
+  pageHeight,
+  obstacles,
 }: AiMarkProps) {
   const size = Math.min(Math.max(rect.height * 1.1, 40), 96)
   const seed = Math.round(rect.x * 31 + rect.y * 17)
   const paths = useMemo(() => {
-    const cy = rect.y + rect.height / 2
+    const others = othersOf(obstacles, rect)
+    const W = pageWidth
+    const H = pageHeight
     if (verdict === true) {
-      return markPaths(
-        'check',
-        rect.x + rect.width - size * 0.15,
-        cy,
-        size,
-        seed
-      )
+      // 答案框够宽时勾就打在答案上（老师习惯）；很窄的口算填空才挪到旁边空白
+      const tight = rect.width < size * 1.6 || rect.height < size * 0.9
+      const [vx, vy] = tight
+        ? placeCheck(rect, size, W, H, others)
+        : [rect.x + rect.width - size * 0.15, rect.y + rect.height / 2]
+      return markPaths('check', vx, vy, size, seed)
+    }
+    if (verdict === 'partial') {
+      const [vx, vy] = placeCheck(rect, size, W, H, others)
+      const [cx, cy] = placeGlyph(rect, size * 0.45, W, H, others)
+      return [
+        ...markPaths('check', vx, vy, size, seed),
+        ...markPaths('cross', cx, cy, size * 0.4, seed + 1),
+      ]
     }
     if (verdict === false) {
-      return markPaths(
-        'cross',
-        rect.x + rect.width + size * 0.5,
-        cy,
-        size * 0.8,
-        seed
-      )
+      const [cx, cy] = placeGlyph(rect, size * 0.8, W, H, others)
+      return markPaths('cross', cx, cy, size * 0.8, seed)
     }
-    return markPaths(
-      'question',
-      rect.x + rect.width + size * 0.4,
-      cy,
-      size * 0.7,
-      seed
-    )
-  }, [verdict, rect.x, rect.y, rect.width, rect.height, size, seed])
+    const [cx, cy] = placeGlyph(rect, size * 0.7, W, H, others)
+    return markPaths('question', cx, cy, size * 0.7, seed)
+  }, [verdict, rect, size, seed, obstacles, pageWidth, pageHeight])
 
-  const fill = verdict === null ? AI_AMBER : AI_RED
+  const fill =
+    verdict === null ? AI_AMBER : verdict === 'partial' ? '#ea580c' : AI_RED
 
   return (
     <Group

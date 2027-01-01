@@ -23,7 +23,7 @@ class LearningReportTests(unittest.TestCase):
         source["pages"].append(copy.deepcopy(source["pages"][0]))
         report = build_learning_report(source)
         self.assertEqual(report["totals"], {"pages": 2, "questions": 4, "answers": 8,
-                                            "correct": 4, "wrong": 2, "unknown": 2, "reviewed": 0})
+                                            "correct": 4, "wrong": 2, "partial": 0, "unknown": 2, "reviewed": 0})
         self.assertEqual(report["accuracy"], 4 / 6)
         point = report["knowledge_points"][0]
         self.assertEqual((point["questions"], point["correct"], point["wrong"], point["unknown"]), (4, 2, 2, 0))

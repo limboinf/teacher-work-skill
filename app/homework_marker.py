@@ -91,17 +91,28 @@ def build_client(args):
     return ocr_client.OcrClient(cred, args.region or REGION_DEFAULT)
 
 
-def submit_job(client, image_path: Path, args):
-    """提交批改任务，返回 (tencent_job_id, question_count, submit_raw_dict)。"""
-    from tencentcloud.ocr.v20181119 import models
-
-    data = image_path.read_bytes()
+def image_to_base64(image_path: Path) -> str:
+    data = Path(image_path).read_bytes()
     b64 = base64.b64encode(data).decode()
     if len(b64) > MAX_BASE64_BYTES:
-        raise ValueError(
-            f"{image_path.name} 经 Base64 编码后超过 10MB 限制，请先压缩图片后重试"
-        )
+        raise ValueError(f"{Path(image_path).name} 经 Base64 编码后超过 10MB 限制，请先压缩图片后重试")
+    return b64
 
+
+def submit_job(client, image_path: Path, args, extra_images: list[Path] | None = None):
+    """提交批改任务，返回 (tencent_job_id, question_count, submit_raw_dict)。
+
+    extra_images 非空时走多图联合批改（ImageBase64List，AssistMarkType=0）：几张图作为一个任务
+    一起切题批改，用于单题跨页；坐标分别落在各自图的像素坐标系里。
+    """
+    from tencentcloud.ocr.v20181119 import models
+
+    if extra_images:
+        req = models.SubmitQuestionMarkAgentJobRequest()
+        req.ImageBase64List = [image_to_base64(path) for path in (image_path, *extra_images)]
+        raw = sdk_to_dict(client.SubmitQuestionMarkAgentJob(req))
+        return raw.get("JobId", ""), int(raw.get("QuestionCount") or 0), raw
+    b64 = image_to_base64(image_path)
     config = {
         "KnowledgePoints": bool(args.knowledge_points),
         "TrueAnswer": bool(args.true_answer),
@@ -337,12 +348,61 @@ def walk_blocks(blocks, marks, out, stats):
 
         stats["answers"] += len(answers)
         for a in answers:
-            if a["is_correct"] is True:
-                stats["correct"] += 1
-            elif a["is_correct"] is False:
-                stats["wrong"] += 1
-            else:
-                stats["unknown"] += 1
+            stats[state_key(a["is_correct"])] += 1
+
+
+# 判定四态：true 对 / false 错 / "partial" 半对 / null 待定（云端只有布尔，半对来自老师改判）
+VERDICT_STATES = ("correct", "wrong", "partial", "unknown")
+_VERDICT_TEXT = {"correct": "对", "wrong": "错", "partial": "半对", "unknown": "待定"}
+
+
+def state_key(value) -> str:
+    """判定值 → 统计键：correct / wrong / partial / unknown。"""
+    if value is True:
+        return "correct"
+    if value is False:
+        return "wrong"
+    return "partial" if value == "partial" else "unknown"
+
+
+def verdict_text(value) -> str:
+    return _VERDICT_TEXT[state_key(value)]
+
+
+def score_of(value) -> float:
+    """一处作答的得分系数：对 1、半对 0.5、错/待定 0。"""
+    return {"correct": 1.0, "partial": 0.5}.get(state_key(value), 0.0)
+
+
+def new_stats() -> dict:
+    return {"questions": 0, "answers": 0, "correct": 0, "wrong": 0, "partial": 0, "unknown": 0}
+
+
+def _round_half(value: float):
+    """分数精确到 0.5；整数就存整数，避免卷面出现 29.0/30。"""
+    value = round(float(value) * 2) / 2
+    return int(value) if value == int(value) else value
+
+
+def recount(result: dict) -> dict:
+    """按四态重新汇总 stats，并给每题/每页补分值（每空默认 1 分，半对 0.5；full_score 可改）。"""
+    stats = new_stats()
+    for page in result.get("pages") or []:
+        questions = page.get("questions") or []
+        stats["questions"] += len(questions)
+        page_score = page_full = 0.0
+        for question in questions:
+            answers = question.get("answers") or []
+            full = sum(float(a.get("full_score") or 1) for a in answers)
+            score = sum(score_of(a.get("is_correct")) * float(a.get("full_score") or 1) for a in answers)
+            question["score"], question["full_score"] = _round_half(score), _round_half(full)
+            page_score, page_full = page_score + score, page_full + full
+            for answer in answers:
+                stats["answers"] += 1
+                stats[state_key(answer.get("is_correct"))] += 1
+        page["score"], page["full_score"] = _round_half(page_score), _round_half(page_full)
+    result["stats"] = stats
+    return result
 
 
 def image_data_url(b64: str) -> str:
@@ -377,7 +437,7 @@ def normalize_essay_result(describe_raw: dict, image_files: list, *,
         "status": describe_raw.get("JobStatus", ""),
         "error": None,
         "pages": [],
-        "stats": {"questions": 0, "answers": 0, "correct": 0, "wrong": 0, "unknown": 0},
+        "stats": new_stats(),
     }
     if result["status"] == "FAIL":
         result["error"] = {
@@ -431,12 +491,7 @@ def normalize_essay_result(describe_raw: dict, image_files: list, *,
             "answers": [answer],
         })
         stats["answers"] += 1
-        if is_correct is True:
-            stats["correct"] += 1
-        elif is_correct is False:
-            stats["wrong"] += 1
-        else:
-            stats["unknown"] += 1
+        stats[state_key(is_correct)] += 1
 
     stats["questions"] = len(questions)
     result["pages"].append({
@@ -475,7 +530,7 @@ def normalize_result(describe_raw: dict, image_files: list) -> dict:
         "status": describe_raw.get("JobStatus", ""),
         "error": None,
         "pages": [],
-        "stats": {"questions": 0, "answers": 0, "correct": 0, "wrong": 0, "unknown": 0},
+        "stats": new_stats(),
     }
     if result["status"] == "FAIL":
         result["error"] = {
@@ -503,6 +558,8 @@ def normalize_result(describe_raw: dict, image_files: list) -> dict:
             "image_data_url": image_data_url(image_b64) if image_b64 else "",
             "width": width,
             "height": height,
+            # 多图任务里云端按页返回 PageIndex；单图任务恒为 0
+            "page_index": page.get("PageIndex") if isinstance(page.get("PageIndex"), int) else pi,
             # 旋转角按页返回（顶层的 Angle 恒为 0）；坐标仍在用户上传图的像素坐标系里
             "angle": int(page.get("Angle") or describe_raw.get("Angle") or 0) % 360,
             "questions": questions,
@@ -596,6 +653,7 @@ HTML_TEMPLATE = """<!doctype html>
           padding: 6px 14px; font-size: 14px; }
   .chip b { font-size: 16px; }
   .chip.ok b { color: var(--ok); } .chip.bad b { color: var(--bad); }
+  .chip.half b { color: #b45309; }
   .page { max-width: 1200px; margin: 0 auto 32px; }
   .page-head { display: flex; align-items: center; justify-content: space-between;
                gap: 12px; max-width: 640px; margin-bottom: 8px; }
@@ -638,6 +696,9 @@ HTML_TEMPLATE = """<!doctype html>
   .kv .k { color: #6b7280; flex-shrink: 0; }
   .kv .v-ok { color: var(--ok); font-weight: 600; }
   .kv .v-bad { color: var(--bad); font-weight: 600; }
+  .kv .v-half { color: #b45309; font-weight: 600; }
+  .err-type { display: inline-block; background: #fff7ed; color: #9a3412; border-radius: 4px;
+              padding: 1px 8px; font-size: 12px; }
   .kv .v-mono { white-space: pre-line; font-size: 13px; }
   .kp { display: inline-block; background: #eef2ff; color: #4338ca; border-radius: 4px;
         padding: 1px 8px; font-size: 12px; margin: 2px 4px 0 0; }
@@ -840,7 +901,50 @@ function placeInk(layer, dList, fill, qid, wire, aid = null, offset = null) {
   layer.append(g);
 }
 
-/* 卷面红笔批注（参考真实老师批卷）：正确=对勾直接打在答案上；错误=细圈圈住+旁边小叉；未判定=灰圈 */
+/* ---- 批注避让：卷面上所有题目框、作答框都是「手写内容」，红笔只落在空白处 ----
+   page.obstacles = [[x, y, w, h], ...]（由 Python 预先算好：全部题目框与作答框）。
+   候选位置按「离答案多近」排序，第一个与任何障碍物不相交的胜出；全都撞上时退回默认位置。 */
+function overlaps(box, obstacles, pad = 0) {
+  const [x, y, w, h] = box;
+  return obstacles.some(o => x < o[0] + o[2] + pad && x + w + pad > o[0] && y < o[1] + o[3] + pad && y + h + pad > o[1]);
+}
+function insidePage(box, W, H) {
+  return box[0] >= 0 && box[1] >= 0 && box[0] + box[2] <= W && box[1] + box[3] <= H;
+}
+/* 对勾：以 (vx,vy) 为底点、高 s；候选落点依次为答案右下角内、右侧、右上方、下方、左上方。
+   对勾本来就压在答案上，所以只避让其它题/作答框（ownBox 排除）。 */
+function placeCheck(rnd, r, s, W, H, obstacles) {
+  const [x, y, w, h] = r;
+  const candidates = [
+    [x + w * 0.62, y + h * 0.92],
+    [x + w + s * 0.75, y + h * 0.9],
+    [x + w + s * 0.2, y - s * 0.35],
+    [x + w * 0.62, y + h + s * 0.95],
+    [x - s * 0.1, y - s * 0.4],
+  ];
+  for (const [vx, vy] of candidates) {
+    const box = [vx - s * 0.5, vy - s * 1.05, s * 1.3, s * 1.1];
+    if (insidePage(box, W, H) && !overlaps(box, obstacles, s * 0.08)) return [vx, vy];
+  }
+  return candidates[0];
+}
+/* 叉 / 问号：中心点候选，优先答案右侧同行空白 */
+function placeGlyph(rnd, r, s, W, H, obstacles) {
+  const [x, y, w, h] = r;
+  const cy = y + h / 2;
+  const candidates = [
+    [x + w + s * 0.75, cy], [x + w + s * 0.75, y - s * 0.55], [x + w + s * 0.75, y + h + s * 0.55],
+    [x - s * 0.75, cy], [x + w / 2, y - s * 0.65], [x + w / 2, y + h + s * 0.65],
+  ];
+  for (const [cx, cyy] of candidates) {
+    const box = [cx - s * 0.6, cyy - s * 0.6, s * 1.2, s * 1.2];
+    if (insidePage(box, W, H) && !overlaps(box, obstacles, s * 0.1)) return [cx, cyy];
+  }
+  return candidates[0];
+}
+
+/* 卷面红笔批注（参考真实老师批卷）：正确=对勾落在答案旁的空白；错误=细圈圈住错处+空白处小叉；
+   半对=对勾+一短撇；未判定=灰圈。圈只画在作答框外沿，不压手写字。 */
 function addPenMarks(layer, a, page, card, qid, aid = null) {
   const r = rectPts(a.box);
   if (!r || !page.width || !page.height) return;
@@ -848,7 +952,7 @@ function addPenMarks(layer, a, page, card, qid, aid = null) {
   const mark = a.mark || {};
   if (mark.hidden) return;
   const offset = (mark.dx || mark.dy) ? [mark.dx, mark.dy] : null;
-  const W = page.width;
+  const W = page.width, H = page.height;
   const wire = (el) => el.addEventListener("click", () => {
     document.querySelectorAll(".q-card.flash").forEach(x => x.classList.remove("flash"));
     card.classList.add("flash");
@@ -861,22 +965,33 @@ function addPenMarks(layer, a, page, card, qid, aid = null) {
   const fill = "hsl(" + (354 + rnd() * 8).toFixed(0) + ", " + (78 + rnd() * 10).toFixed(0)
              + "%, " + (40 + rnd() * 6).toFixed(0) + "%)";
   const [x, y, w, h] = r;
+  const obstacles = page.obstacles || [];
+  const state = stateOf(a);
 
-  if (a.is_correct === true) {
+  if (state === "correct" || state === "partial") {
     const s = Math.min(Math.max(h * (1.15 + rnd() * 0.25), W * 0.03), W * 0.075);
-    const vx = x + w * (0.55 + rnd() * 0.25), vy = y + h * (0.8 + rnd() * 0.15);
-    placeInk(layer, checkStroke(rnd, vx, vy, s, pen), fill, qid, wire, aid, offset);
+    // 对勾默认画在答案上；只有当答案框很小（口算填空）且右侧有空白时才挪出去，避免压住数字
+    const others = obstacles.filter(o => !(o[0] === r[0] && o[1] === r[1] && o[2] === r[2] && o[3] === r[3]));
+    const tight = w < s * 1.6 || h < s * 0.9;
+    const [vx, vy] = tight ? placeCheck(rnd, r, s, W, H, others)
+                           : [x + w * (0.55 + rnd() * 0.25), y + h * (0.8 + rnd() * 0.15)];
+    let d = checkStroke(rnd, vx, vy, s, pen);
+    if (state === "partial") {
+      const [cx, cyy] = placeGlyph(rnd, r, s * 0.45, W, H, others);
+      d = d.concat(crossStrokes(rnd, cx, cyy, s * 0.35, pen * 0.9));
+    }
+    placeInk(layer, d, fill, qid, wire, aid, offset);
     return;
   }
   const pad = Math.max(h * 0.18, W * 0.008);
   const rx = w / 2 + pad + jit(rnd, pad * 0.3), ry = h / 2 + pad + jit(rnd, pad * 0.3);
   const cx = x + w / 2 + jit(rnd, pad * 0.3), cy = y + h / 2 + jit(rnd, pad * 0.3);
-  if (a.is_correct === false) {
+  if (state === "wrong") {
     const s = Math.min(Math.max(h * 0.6, W * 0.022), W * 0.045);
-    let mx = cx + rx + s * 0.55;
-    if (mx + s / 2 > W - 2) mx = cx - rx - s * 0.55;               // 右缘没空间放左侧
+    const others = obstacles.filter(o => !(o[0] === r[0] && o[1] === r[1] && o[2] === r[2] && o[3] === r[3]));
+    const [mx, my] = placeGlyph(rnd, r, s, W, H, others);
     placeInk(layer, circleStroke(rnd, cx, cy, rx, ry, pen)
-               .concat(crossStrokes(rnd, mx, cy - ry * 0.45, s, pen)), fill, qid, wire, aid, offset);
+               .concat(crossStrokes(rnd, mx, my, s, pen)), fill, qid, wire, aid, offset);
   } else {
     placeInk(layer, circleStroke(rnd, cx, cy, rx, ry, pen), "#8a8f98", qid, wire, aid, offset);
   }
@@ -936,13 +1051,23 @@ function viewToggle(imgWrap) {
   return seg;
 }
 
-/* 单页对错小计（合并报告里每张卷面各自显示） */
+/* 判定四态：true 对 / false 错 / "partial" 半对 / 其它 待定 */
+const stateOf = (a) => a.is_correct === true ? "correct" : a.is_correct === false ? "wrong"
+                  : a.is_correct === "partial" ? "partial" : "unknown";
+const STATE_MARK = { correct: "✓", wrong: "✗", partial: "◒", unknown: "?" };
+const scoreOf = (s) => s === "correct" ? 1 : s === "partial" ? 0.5 : 0;
+const fmtScore = (v) => Number.isInteger(v) ? String(v) : v.toFixed(1);
+
+/* 单页小计（合并报告里每张卷面各自显示）：四态计数 + 得分 */
 function pageTally(page) {
   if (!page.questions) return null;
   const all = page.questions.flatMap(q => q.answers);
-  return { correct: all.filter(a => a.is_correct === true).length,
-           wrong: all.filter(a => a.is_correct === false).length,
-           unknown: all.filter(a => a.is_correct !== true && a.is_correct !== false).length };
+  const t = { correct: 0, wrong: 0, partial: 0, unknown: 0, score: 0, full: 0 };
+  all.forEach(a => {
+    const st = stateOf(a), full = Number(a.full_score) || 1;
+    t[st] += 1; t.full += full; t.score += scoreOf(st) * full;
+  });
+  return t;
 }
 
 function render() {
@@ -951,17 +1076,18 @@ function render() {
   const s = DATA.stats;
   const items = [
     ["题目", s.questions], ["作答", s.answers],
-    ["正确", s.correct, "ok"], ["错误", s.wrong, "bad"], ["未判定", s.unknown],
+    ["正确", s.correct, "ok"], ["错误", s.wrong, "bad"],
+    ["半对", s.partial || 0, "half"], ["未判定", s.unknown],
   ];
   for (const [name, val, cls] of items) {
     const chip = $("div", "chip" + (cls ? " " + cls : ""));
     chip.append(document.createTextNode(name + " "), $("b", null, String(val)));
     statsEl.append(chip);
   }
-  const judged = s.correct + s.wrong;
+  const judged = s.correct + s.wrong + (s.partial || 0);
   if (judged > 0) {
     const chip = $("div", "chip");
-    const rate = Math.round(s.correct / judged * 100);
+    const rate = Math.round((s.correct + (s.partial || 0) * 0.5) / judged * 100);
     chip.append(document.createTextNode("已判定作答正确率 "), $("b", null, rate + "%"));
     statsEl.append(chip);
   }
@@ -982,8 +1108,9 @@ function render() {
       link.href = "#page-" + (pi + 1);
       const t = pageTally(page);
       if (t) link.append($("span", t.wrong ? "toc-bad" : "toc-ok",
-                           t.wrong ? "✗" + t.wrong : t.unknown ? "待判定 " + t.unknown
-                           : t.correct ? "全对" : "无作答"));
+                           t.wrong ? "✗" + t.wrong + (t.partial ? " ◒" + t.partial : "")
+                             : t.unknown ? "待判定 " + t.unknown
+                             : t.partial ? "半对 " + t.partial : t.correct ? "全对" : "无作答"));
       if (page.error) link.append($("span", "toc-bad", "失败"));
       nav.append(link);
     });
@@ -1007,6 +1134,24 @@ function render() {
     img.alt = page.image_name;
     imgWrap.append(img);
     const layer = inkLayer(imgWrap, page);
+    // 普通作业出现半对时，首页右上角写「得分/总分」，与作文分同一位置、同一种红笔字
+    const ownTally = pageTally(page);
+    if (pi === 0 && !DATA.essay_score_text && DATA.stats && DATA.stats.partial && ownTally && ownTally.full) {
+      const score = document.createElementNS(SVGNS, "text");
+      score.setAttribute("class", "penmark essay-score");
+      score.setAttribute("x", page.width * 0.97);
+      score.setAttribute("y", page.height * 0.015 + page.width * 0.045);
+      score.setAttribute("text-anchor", "end");
+      score.setAttribute("fill", "#d92d20");
+      score.setAttribute("font-size", Math.round(page.width * 0.045));
+      score.setAttribute("font-weight", "bold");
+      score.setAttribute("font-family", '"Kaiti SC", "STKaiti", "KaiTi", "PingFang SC", sans-serif');
+      const totalScore = DATA.pages.reduce((n, p) => n + (pageTally(p)?.score || 0), 0);
+      const totalFull = DATA.pages.reduce((n, p) => n + (pageTally(p)?.full || 0), 0);
+      const half = (v) => Math.round(v * 2) / 2;
+      score.textContent = fmtScore(half(totalScore)) + "/" + fmtScore(half(totalFull));
+      layer.append(score);
+    }
     // 作文分写在首页右上角（老师确认的分数优先），随红笔图层一起导出
     if (pi === 0 && DATA.essay_score_text) {
       const score = document.createElementNS(SVGNS, "text");
@@ -1026,7 +1171,8 @@ function render() {
     const tally = pageTally(page);
     head.append($("div", "page-title",
       (DATA.pages.length > 1 ? (pi + 1) + ". " : "") + page.image_name
-      + (DATA.pages.length > 1 && tally ? " · ✓" + tally.correct + " ✗" + tally.wrong : "")));
+      + (DATA.pages.length > 1 && tally ? " · ✓" + tally.correct + " ✗" + tally.wrong
+          + (tally.partial ? " ◒" + tally.partial : "") : "")));
     head.append(viewToggle(imgWrap));
     wrap.append(head);
 
@@ -1045,10 +1191,12 @@ function render() {
       const head = $("summary", "q-head");
       head.append($("span", "q-no", "第" + q.index + "题"));
       head.append($("span", "q-type", q.answers.length + " 个作答"));
-      const correct = q.answers.filter(a => a.is_correct === true).length;
-      const wrong = q.answers.filter(a => a.is_correct === false).length;
-      const unknown = q.answers.length - correct - wrong;
-      head.append($("span", "q-type", "✓" + correct + " ✗" + wrong + (unknown ? " 待判定" + unknown : "")));
+      const states = q.answers.map(stateOf);
+      const count = (k) => states.filter(st => st === k).length;
+      const partial = count("partial"), unknown = count("unknown");
+      head.append($("span", "q-type", "✓" + count("correct") + " ✗" + count("wrong")
+        + (partial ? " ◒" + partial : "") + (unknown ? " 待判定" + unknown : "")));
+      if (q.full_score) head.append($("span", "q-type", fmtScore(q.score) + "/" + fmtScore(q.full_score) + " 分"));
       if (q.type) head.append($("span", "q-type", q.type));
       if (q.subject) head.append($("span", "q-type", q.subject));
       card.append(head);
@@ -1060,12 +1208,12 @@ function render() {
       q.answers.forEach((a) => {
         const kv = $("div", "kv");
         kv.append($("span", "k", "作答："));
-        const kind = a.is_correct === true ? "v-ok"
-                   : a.is_correct === false ? "v-bad" : "";
-        const verdict = a.is_correct === true ? " ✓"
-                      : a.is_correct === false ? " ✗" : "";
+        const st = stateOf(a);
+        const kind = st === "correct" ? "v-ok" : st === "wrong" ? "v-bad" : st === "partial" ? "v-half" : "";
+        const verdict = " " + STATE_MARK[st];
         kv.append(rich(a.handwriting ? a.handwriting_html : "（未识别）", kind));
         kv.append($("span", kind, verdict));
+        if (a.error_type) kv.append($("span", "err-type", "错因：" + (a.error_type_label || a.error_type)));
         card.append(kv);
         if (a.right_answer || q.right_answer) {
           const kv2 = $("div", "kv");
@@ -1124,15 +1272,14 @@ document.querySelectorAll(".math-source").forEach(source => {
 def merge_results(named_results: list) -> dict:
     """[(图片名, result)] -> 一份多页 result：pages 依次拼接、stats 加总；
     单张失败不丢，作为带 error 的页保留在原位置。"""
-    merged = {"status": "DONE", "error": None, "pages": [],
-              "stats": {k: 0 for k in ("questions", "answers", "correct", "wrong", "unknown")}}
+    merged = {"status": "DONE", "error": None, "pages": [], "stats": new_stats()}
     for name, r in named_results:
         if r.get("error"):
             merged["pages"].append({"image_name": name, "error": r["error"]})
             continue
         merged["pages"].extend(r["pages"])
         for k in merged["stats"]:
-            merged["stats"][k] += r["stats"].get(k, 0)
+            merged["stats"][k] += (r.get("stats") or {}).get(k, 0)
     return merged
 
 
@@ -1227,8 +1374,40 @@ def essay_score_text(result: dict) -> str | None:
     return None
 
 
+def _rect_of(points) -> tuple[float, float, float, float] | None:
+    """四点框 → (x, y, w, h)。"""
+    if not isinstance(points, (list, tuple)) or len(points) < 3:
+        return None
+    try:
+        xs = [float(p[0]) for p in points]
+        ys = [float(p[1]) for p in points]
+    except (TypeError, ValueError, IndexError):
+        return None
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    return (x0, y0, x1 - x0, y1 - y0) if x1 - x0 >= 1 and y1 - y0 >= 1 else None
+
+
+def ink_obstacles(page: dict) -> list[list[float]]:
+    """卷面上不能被红笔压住的区域：题目框与作答框（外扩一点），供批注落点避让。"""
+    obstacles, seen = [], set()
+    for question in page.get("questions") or []:
+        for box in [question.get("box")] + [a.get("box") for a in question.get("answers") or []]:
+            rect = _rect_of(box)
+            if not rect:
+                continue
+            pad = max(rect[2], rect[3]) * 0.04
+            x, y = round(rect[0] - pad), round(rect[1] - pad)
+            w, h = round(rect[2] + 2 * pad), round(rect[3] + 2 * pad)
+            if (x, y, w, h) not in seen:
+                seen.add((x, y, w, h))
+                obstacles.append([x, y, w, h])
+    return obstacles
+
+
 def render_report_html(result: dict, meta_text: str) -> str:
     payload = prettify_for_display(json.loads(json.dumps(result)))
+    for page in payload.get("pages") or []:
+        page["obstacles"] = ink_obstacles(page)
     payload["meta_text"] = meta_text
     payload["essay_score_text"] = essay_score_text(result)
     # 文件名和识别文本也可能包含 </script>；避免提前结束报告的数据脚本。
@@ -1291,15 +1470,7 @@ def process_image(client, image_path: Path, args, out_root: Path):
         if profile is not None:
             apply_post_rules(result, profile)
             # 重新汇总统计，确保本地规则转待复核后的计数一致
-            stats = {"questions": 0, "answers": 0, "correct": 0, "wrong": 0, "unknown": 0}
-            for page in result.get("pages", []):
-                stats["questions"] += len(page.get("questions", []))
-                for q in page.get("questions", []):
-                    for a in q.get("answers", []):
-                        stats["answers"] += 1
-                        k = "correct" if a["is_correct"] is True else "wrong" if a["is_correct"] is False else "unknown"
-                        stats[k] += 1
-            result["stats"] = stats
+            recount(result)
 
     # 歪拍/横拍：按云端 Angle 转正页面与坐标，另存 upright.png（原图不动）
     upright = apply_orientation(result, image_path.read_bytes())

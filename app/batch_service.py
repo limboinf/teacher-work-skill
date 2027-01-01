@@ -35,6 +35,7 @@ from .grading_profiles import (
 )
 from .learning_report import build_learning_report, essay_summary, review_checklist
 from .roster import ensure_schema
+from .error_types import ERROR_TYPES, apply_error_types
 from . import homework_marker as marker
 
 SUBMIT_INTERVAL = 6.2
@@ -47,19 +48,28 @@ ETA_SAMPLES = 20
 DEFAULT_ETA_SECONDS = 60
 # 进度字段：提交时识别出的题数、云端状态（WAIT/RUN）、提交与完成时刻。
 _PROGRESS_COLUMNS = {"question_count": "INTEGER", "cloud_status": "TEXT",
-                     "submitted_at": "TEXT", "finished_at": "TEXT"}
+                     "submitted_at": "TEXT", "finished_at": "TEXT",
+                     # 多图联合批改：同一任务的页面共享一个 group id，首页为 leader
+                     "joint_group": "TEXT", "joint_role": "TEXT"}
+MAX_JOINT_PAGES = 6
 _BATCH_PROFILE_COLUMNS = {"subject": "TEXT", "grade": "TEXT",
                           "task_type": "TEXT", "engine": "TEXT",
                           "essay_full_score": "INTEGER"}
 _PAGE_FIELDS = ("id,batch_id,position,name,status,job_id,error,reviewed,image_path,"
                 "width,height,student_id," + ",".join(_PROGRESS_COLUMNS))
-_STATS = ("questions", "answers", "correct", "wrong", "unknown")
+_STATS = ("questions", "answers", "correct", "wrong", "partial", "unknown")
+VERDICT_VALUES = (True, False, None, "partial")
 _REGISTRY_LOCK = threading.RLock()
 _WORKERS: dict[str, tuple[str, threading.Thread]] = {}
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _check_verdict(value) -> None:
+    if value is not None and not isinstance(value, bool) and value != "partial":
+        raise ValueError("判定必须为正确、错误、半对或未判定")
 
 
 def _half(value) -> int | float:
@@ -113,18 +123,8 @@ def essay_teacher_review(ai: dict, base: dict, changes: dict) -> dict:
 
 
 def _recount(result: dict) -> dict:
-    stats = dict.fromkeys(_STATS, 0)
-    for page in result.get("pages", []):
-        questions = page.get("questions") or []
-        stats["questions"] += len(questions)
-        for question in questions:
-            for answer in question.get("answers") or []:
-                stats["answers"] += 1
-                correct = answer.get("is_correct")
-                key = "correct" if correct is True else "wrong" if correct is False else "unknown"
-                stats[key] += 1
-    result["stats"] = stats
-    return result
+    """四态汇总（含半对）并补每题/每页分值；委托 homework_marker.recount 保持与 CLI 一致。"""
+    return marker.recount(result)
 
 
 def _validate_image(data: bytes) -> tuple[str, int, int]:
@@ -583,6 +583,7 @@ class BatchService:
                     continue
                 result = json.loads(page["result"])
                 reapply_post_rules(result, profile)
+                apply_error_types(result)
                 result["revision"] = result.get("revision", 0) + 1
                 db.execute(
                     "UPDATE pages SET result=? WHERE id=?",
@@ -612,6 +613,16 @@ class BatchService:
                     error=NULL,reviewed=0,question_count=NULL,cloud_status=NULL,
                     submitted_at=NULL,finished_at=NULL WHERE id=?""", (page_id,))
                 return
+            if row["joint_role"] == "member" and row["joint_group"]:
+                # 联合批改的成员页跟着 leader 走：把 leader 重新排队即可
+                leader = db.execute("""SELECT id,status FROM pages WHERE joint_group=? AND joint_role='leader'""",
+                                    (row["joint_group"],)).fetchone()
+                if leader is None:
+                    raise ValueError("联合批改的任务页不存在")
+                db.execute("UPDATE pages SET status='joint_wait',error=NULL WHERE id=?", (page_id,))
+                if leader["status"] != "done":
+                    db.execute("UPDATE pages SET status='polling',error=NULL WHERE id=?", (leader["id"],))
+                return
             if row["job_id"]:
                 status = "polling"
             else:
@@ -622,10 +633,44 @@ class BatchService:
                 status = "pending"
             db.execute("UPDATE pages SET status=?,error=NULL WHERE id=?", (status, page_id))
 
+    def grade_jointly(self, batch_id: str, page_ids: list[str], *, school_id: str, owner_user_id: str) -> dict:
+        """把几页合成一个多图任务（ImageBase64List，AssistMarkType=0）联合批改，解决单题跨页。
+
+        选中的页必须是同一批次、未在跑、未批改过；第一页作为 leader 提交并轮询，拿到结果后按
+        云端 PageIndex 把每一页写回对应 page 行。其余页标记为 joint 状态跟随 leader。
+        """
+        if not 2 <= len(page_ids) <= MAX_JOINT_PAGES:
+            raise ValueError(f"联合批改需要选择 2–{MAX_JOINT_PAGES} 页")
+        if len(set(page_ids)) != len(page_ids):
+            raise ValueError("页面重复")
+        with _REGISTRY_LOCK, self._db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._owned_batch(db, batch_id, school_id, owner_user_id)
+            if self.is_running(batch_id):
+                raise ValueError("批次正在执行，请等待完成后再联合批改")
+            rows = []
+            for page_id in page_ids:
+                row = db.execute(f"SELECT {_PAGE_FIELDS} FROM pages WHERE id=? AND batch_id=?",
+                                 (page_id, batch_id)).fetchone()
+                if row is None:
+                    raise ValueError("作业页不存在")
+                if row["status"] == "done":
+                    raise ValueError("已批改的页面不能参与联合批改，请先重新提交")
+                if not row["image_path"]:
+                    raise ValueError("此页没有原图，无法联合批改")
+                rows.append(dict(row))
+            rows.sort(key=lambda r: r["position"])
+            group = uuid.uuid4().hex
+            for index, row in enumerate(rows):
+                db.execute("""UPDATE pages SET status=?,job_id=NULL,result=NULL,error=NULL,reviewed=0,
+                    question_count=NULL,cloud_status=NULL,submitted_at=NULL,finished_at=NULL,
+                    joint_group=?,joint_role=? WHERE id=?""",
+                           ("joint_wait" if index else "pending", group, "member" if index else "leader", row["id"]))
+        return {"group": group, "page_ids": [r["id"] for r in rows], "running": self.enqueue(batch_id)}
+
     def save_review(self, page_id: str, page_index: int, question_index: int,
                     answer_index: int, is_correct: bool | None, teacher_comment: str) -> None:
-        if is_correct is not None and not isinstance(is_correct, bool):
-            raise ValueError("判定必须为正确、错误或未判定")
+        _check_verdict(is_correct)
         if min(page_index, question_index, answer_index) < 0:
             raise ValueError("题目位置不存在")
         with self._db() as db:
@@ -686,14 +731,14 @@ class BatchService:
                 if any(isinstance(i, bool) or not isinstance(i, int) or i < 0 for i in (qi, ai)):
                     raise ValueError("题目位置不存在")
                 has_verdict = "is_correct" in change
-                if has_verdict and (value is not None and not isinstance(value, bool)):
-                    raise ValueError("判定必须为正确、错误或未判定")
+                if has_verdict:
+                    _check_verdict(value)
                 confirm, comment = change.get("confirm", False), change.get("teacher_comment")
                 if not isinstance(confirm, bool):
                     raise ValueError("确认标记无效")
                 if comment is not None and (not isinstance(comment, str) or len(comment) > MAX_COMMENT_LENGTH):
                     raise ValueError(f"批语不能超过 {MAX_COMMENT_LENGTH} 个字")
-                if not has_verdict and not confirm and comment is None:
+                if not has_verdict and not confirm and comment is None and "error_type" not in change:
                     raise ValueError("改判内容无效")
                 if (qi, ai) in seen:
                     raise ValueError("同一作答不能重复改判")
@@ -702,14 +747,27 @@ class BatchService:
                     answer = page["questions"][qi]["answers"][ai]
                 except (KeyError, IndexError, TypeError):
                     raise ValueError("题目位置不存在") from None
+                error_type = change.get("error_type", ...)
+                if error_type is not ...:
+                    if error_type is not None and error_type not in ERROR_TYPES:
+                        raise ValueError("错因类别无效")
                 if has_verdict:
                     answer.setdefault("ai_is_correct", answer.get("is_correct"))
                     answer["is_correct"] = value
+                    # 改判后错因跟着重算；老师显式选过的错因（_error_type_touched）保留
+                    if not answer.get("_error_type_touched"):
+                        answer.pop("error_type", None)
                 # 改判、确认都代表老师看过了：清掉系统标记，进入已复核统计
                 if has_verdict or confirm:
                     answer.update(reviewed=True, needs_review=False)
                 if comment is not None:
                     answer["teacher_comment"] = comment.strip()
+                if error_type is not ...:
+                    answer["_error_type_touched"] = True
+                    answer["error_type"] = error_type or None
+                    answer["error_type_label"] = ERROR_TYPES.get(error_type) if error_type else None
+                    answer["error_types"] = [error_type] if error_type else []
+            apply_error_types(result)
             extent = max(float(page.get("width") or 1080), float(page.get("height") or 1440))
             placed = set()
             for change in marks:
@@ -873,9 +931,13 @@ class BatchService:
                 raise
         return page_ids
 
-    def _owned_batch(self, db, batch_id: str, school_id: str, owner_user_id: str) -> sqlite3.Row:
-        row = db.execute("SELECT id FROM batches WHERE id=? AND school_id=? AND owner_user_id=?",
-                         (batch_id, school_id, owner_user_id)).fetchone()
+    def _owned_batch(self, db, batch_id: str, school_id: str | None, owner_user_id: str | None) -> sqlite3.Row:
+        """批次归属校验；school_id 为 None 表示单租户（CLI/本地）模式。"""
+        if school_id is None and owner_user_id is None:
+            row = db.execute("SELECT id FROM batches WHERE id=?", (batch_id,)).fetchone()
+        else:
+            row = db.execute("SELECT id FROM batches WHERE id=? AND school_id=? AND owner_user_id=?",
+                             (batch_id, school_id, owner_user_id)).fetchone()
         if row is None:
             raise ValueError("批次不存在")
         return row
@@ -944,13 +1006,22 @@ class BatchService:
                 return
             # 提交在本线程按限流串行；轮询交给线程池，与后续提交重叠进行。
             with ThreadPoolExecutor(MAX_PARALLEL_POLLS, thread_name_prefix="轮询") as pool:
-                for page in batch["pages"]:
+                # 联合批改的成员页跟 leader 一起提交：先按组收齐未完成的成员，再逐个 leader 提交
+                ordered = sorted(batch["pages"], key=lambda p: p["position"])
+                members_by_leader: dict[str, list[dict]] = {}
+                for page in ordered:
+                    if page.get("joint_group") and page.get("joint_role") == "member" and page["status"] != "done":
+                        members_by_leader.setdefault(page["joint_group"], []).append(page)
+                for page in ordered:
+                    if page.get("joint_group") and page.get("joint_role") == "member":
+                        continue
                     if page["status"] not in {"pending", "polling", "timeout"}:
                         continue
-                    job_id = page["job_id"] or self._submit_page(client, page, args, profile)
+                    members = members_by_leader.pop(page.get("joint_group") or "", [])
+                    job_id = page["job_id"] or self._submit_page(client, page, args, profile, members)
                     if job_id:
                         pool.submit(self._poll_page, client, page, job_id, profile,
-                                    batch.get("essay_full_score"))
+                                    batch.get("essay_full_score"), members)
         finally:
             # 保持注册项直到线程退出；不要在释放文件锁前开放新线程。
             with self._db() as db:
@@ -958,21 +1029,33 @@ class BatchService:
             self._release_execution_lock(lock)
             self._kick_queue()
 
-    def _submit_page(self, client, page: dict, args, profile: GradingProfile | None = None) -> str | None:
-        """提交一页并返回任务编号；提交未确认时记录原因并返回 None。"""
+    def _submit_page(self, client, page: dict, args, profile: GradingProfile | None = None,
+                     members: list[dict] | None = None) -> str | None:
+        """提交一页并返回任务编号；提交未确认时记录原因并返回 None。
+
+        members 非空时为多图联合批改：leader 与成员页一起作为一个任务提交。
+        """
         page_id, job_id = page["id"], None
         is_essay = bool(profile and profile.engine == "essay_mark")
+        members = [] if is_essay else (members or [])
         try:
             self._wait_submit_slot()
             self._update(page_id, status="submitting", error=None)
             submit_fn = marker.submit_essay_job if is_essay else marker.submit_job
-            job_id, question_count, _ = submit_fn(client, Path(page["image_path"]), args)
+            if members:
+                job_id, question_count, _ = submit_fn(client, Path(page["image_path"]), args,
+                                                       extra_images=[Path(m["image_path"]) for m in members])
+            else:
+                job_id, question_count, _ = submit_fn(client, Path(page["image_path"]), args)
             if not job_id:
                 self._record_submit_attempt()
                 self._update(page_id, status="uncertain", error="云端未返回任务编号，是否已计费未知。请确认后重新提交。")
                 return None
             self._update(page_id, status="polling", job_id=job_id, error=None,
                          question_count=question_count, submitted_at=_now(), finished_at=None)
+            for member in members:
+                self._update(member["id"], status="joint_wait", job_id=job_id, error=None,
+                             submitted_at=_now(), finished_at=None)
             # 从响应结束计时，保证实际请求之间至少间隔 6.2 秒。
             self._record_submit_attempt()
             return job_id
@@ -999,6 +1082,46 @@ class BatchService:
         page["width"], page["height"] = output["width"], output["height"]
         self._update(page_id, image_path=str(target), width=page["width"], height=page["height"])
 
+    def _finish_joint(self, raw: dict, leader: dict, members: list[dict], profile: GradingProfile | None) -> None:
+        """多图任务完成：按云端 PageIndex 把结果页拆回各自 page 行（0 = leader，其余按提交顺序）。"""
+        infos = raw.get("QuestionInfo") or []
+        rows = [leader, *members]
+        job_status = raw.get("JobStatus")
+        status = "done" if job_status == "DONE" else "failed" if job_status == "FAIL" else "timeout"
+        for index, row in enumerate(rows):
+            info = infos[index] if index < len(infos) else None
+            image_data = Path(row["image_path"]).read_bytes() if row["image_path"] else b""
+            single_raw = {**raw, "QuestionInfo": [info] if info else []}
+            # 单图任务的 MarkInfos 是顶层的；多图里每页各自的 MarkInfos 在 QuestionInfo 项内
+            if info and isinstance(info, dict) and "MarkInfos" in info:
+                single_raw["MarkInfos"] = info.get("MarkInfos") or []
+            result = marker.normalize_result(
+                single_raw, [(row["name"], base64.b64encode(image_data).decode())]) if info else {
+                "status": raw.get("JobStatus", ""), "error": {"code": "missing_page", "message": "云端未返回本页结果"},
+                "pages": [], "stats": marker.new_stats()}
+            if status != "done":
+                result["error"] = {"code": "cloud_failure", "message": "云端联合批改失败，可重新提交。"}
+                result["status"] = "FAIL" if status == "failed" else result.get("status", "")
+            elif not result["pages"]:
+                result["pages"] = [{"image_name": row["name"],
+                                    "image_data_url": marker.image_data_url(base64.b64encode(image_data).decode()),
+                                    "width": row["width"], "height": row["height"], "questions": []}]
+            for output in result.get("pages", []):
+                output["width"] = output.get("width") or row["width"]
+                output["height"] = output.get("height") or row["height"]
+                output["joint_group"] = leader.get("joint_group")
+            if status == "done":
+                self._upright_page(row, row["id"], result, image_data)
+                if profile is not None:
+                    apply_post_rules(result, profile)
+                apply_error_types(result)
+            # 超时：leader 保持可继续查询（timeout），成员继续等待；失败：整组标失败
+            row_status = status if status != "timeout" or row is leader else "joint_wait"
+            self._update(row["id"], status=row_status, finished_at=_now() if status == "done" else None,
+                         result=json.dumps(_recount(result), ensure_ascii=False) if status == "done" else None,
+                         error=None if status == "done" else "云端联合批改失败，可重新提交。" if status == "failed"
+                         else "云端仍在处理，可继续查询原任务。")
+
     def _secondary_review(self, result: dict, profile: GradingProfile, page: dict,
                           essay_full_score: int | None) -> dict:
         """二次复核只是增强：出任何异常都保留云端结果，不能让已批完的页变成失败。"""
@@ -1012,14 +1135,17 @@ class BatchService:
             return result
 
     def _poll_page(self, client, page: dict, job_id: str, profile: GradingProfile | None = None,
-                   essay_full_score: int | None = None):
+                   essay_full_score: int | None = None, members: list[dict] | None = None):
         page_id = page["id"]
+        members = [dict(m) for m in (members or []) if m.get("id") != page_id]
         is_essay = bool(profile and profile.engine == "essay_mark")
         self._update(page_id, status="polling", error=None)
         try:
             poll_fn = marker.poll_essay_job if is_essay else marker.poll_job
             raw = poll_fn(client, job_id, quiet=True,
                           on_status=lambda s: self._update(page_id, cloud_status=s))
+            if members:
+                return self._finish_joint(raw, page, members, profile)
             if raw.get("JobStatus") not in {"DONE", "FAIL"}:
                 self._update(page_id, status="timeout", error="云端仍在处理，可继续查询原任务。")
                 return
@@ -1053,6 +1179,8 @@ class BatchService:
             elif profile is not None:
                 apply_post_rules(result, profile)
                 result = self._secondary_review(result, profile, page, essay_full_score)
+            if not failed:
+                apply_error_types(result)
             self._update(page_id, status="failed" if failed else "done", finished_at=_now(),
                          result=json.dumps(_recount(result), ensure_ascii=False),
                          error="云端批改失败，可查询原任务或检查图片。" if failed else None)

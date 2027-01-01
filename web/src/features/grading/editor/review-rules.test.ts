@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { type Answer, type Point } from '../api'
+import { type Answer, type Point, type Verdict } from '../api'
 import {
   cropBox,
+  fmtScore,
   isHighConfidence,
   needsReview,
   QUICK_COMMENTS,
   readRecentComments,
   rememberComments,
+  scoreOf,
+  verdictText,
 } from './review-rules'
 
 const answer = (fields: Partial<Answer> = {}): Answer => ({
@@ -33,6 +36,24 @@ describe('review rules', () => {
     )
     expect(needsReview(answer({ llm_review: { agree: true } }), true)).toBe(
       false
+    )
+  })
+
+  it('names and scores the four verdict states', () => {
+    expect(
+      ([true, false, 'partial', null] as Verdict[]).map(verdictText)
+    ).toEqual(['对', '错', '半对', '待定'])
+    expect(([true, 'partial', false, null] as Verdict[]).map(scoreOf)).toEqual([
+      1, 0.5, 0, 0,
+    ])
+    expect(fmtScore(3)).toBe('3')
+    expect(fmtScore(2.5)).toBe('2.5')
+    // 半对是明确判定，不该因为 needs_review 为空就被当成待复核
+    expect(needsReview(answer({ is_correct: 'partial' }), 'partial')).toBe(
+      false
+    )
+    expect(isHighConfidence(answer({ is_correct: 'partial' }), 'partial')).toBe(
+      true
     )
   })
 

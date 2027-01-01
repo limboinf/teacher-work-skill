@@ -26,16 +26,23 @@ import { Switch } from '@/components/ui/switch'
 import {
   ApiError,
   DEFAULT_MARK,
+  type ErrorType,
   type GradeId,
   type MarkPlacement,
   type PageResult,
+  type Verdict,
   type VerdictChange,
   gradingApi,
   gradingKey,
 } from '../api'
 import { PaperStage, type PaperStageHandle } from './paper-stage'
 import { QuestionPanel } from './question-panel'
-import { isHighConfidence, rememberComments } from './review-rules'
+import {
+  fmtScore,
+  isHighConfidence,
+  rememberComments,
+  scoreOf,
+} from './review-rules'
 import { Toolbar } from './toolbar'
 import { type ToolSettings, toolShortcuts } from './tools'
 import { type Snapshot, useEditorState, verdictKey } from './use-editor-state'
@@ -141,6 +148,7 @@ function readDraft(key: string): Snapshot | null {
       marks: draft.marks ?? {},
       comments: draft.comments ?? {},
       confirms: draft.confirms ?? {},
+      errorTypes: draft.errorTypes ?? {},
     }
   } catch {
     return null
@@ -169,6 +177,7 @@ function EditorSession({
       marks: {},
       comments: {},
       confirms: {},
+      errorTypes: {},
     }),
     [page.teacher_annotations]
   )
@@ -204,7 +213,7 @@ function EditorSession({
   const [saving, setSaving] = useState(false)
   const [changingGrade, setChangingGrade] = useState(false)
 
-  const serverVerdict = (qi: number, ai: number) =>
+  const serverVerdict = (qi: number, ai: number): Verdict =>
     questions[qi]?.answers[ai]?.is_correct ?? null
   // 当前卷面上的判定：老师改判优先，其余沿用服务器结果
   const verdicts = useMemo(
@@ -276,6 +285,11 @@ function EditorSession({
     }
     for (const change of commentChanges)
       add(verdictKey(change.question_index, change.answer_index), change)
+    for (const [key, value] of Object.entries(snapshot.errorTypes)) {
+      const [qi, ai] = key.split('-').map(Number)
+      if (value !== (questions[qi]?.answers[ai]?.error_type ?? null))
+        add(key, { question_index: qi, answer_index: ai, error_type: value })
+    }
     return [...merged.values()]
   })()
 
@@ -335,10 +349,19 @@ function EditorSession({
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
-  const setVerdict = (qi: number, ai: number, value: boolean | null) => {
+  const setVerdict = (qi: number, ai: number, value: Verdict) => {
     if (readOnly || verdictOf(qi, ai) === value) return
     editor.setVerdict(verdictKey(qi, ai), value)
   }
+  const setErrorType = (qi: number, ai: number, value: ErrorType | null) => {
+    if (readOnly) return
+    editor.setErrorType(verdictKey(qi, ai), value)
+  }
+  // 错因：老师改过的优先，其余沿用服务器结果
+  const errorTypeOf = (qi: number, ai: number): ErrorType | null =>
+    verdictKey(qi, ai) in snapshot.errorTypes
+      ? snapshot.errorTypes[verdictKey(qi, ai)]
+      : (questions[qi]?.answers[ai]?.error_type ?? null)
   const setMark = (qi: number, ai: number, mark: MarkPlacement) => {
     if (readOnly || sameMark(markOf(qi, ai), mark)) return
     editor.setMark(verdictKey(qi, ai), mark)
@@ -348,7 +371,13 @@ function EditorSession({
     setVerdict(
       qi,
       ai,
-      current === true ? false : current === false ? null : true
+      current === true
+        ? 'partial'
+        : current === 'partial'
+          ? false
+          : current === false
+            ? null
+            : true
     )
   }
 
@@ -422,9 +451,19 @@ function EditorSession({
       editor.redo()
     } else if (!mod && toolShortcuts[e.key.toLowerCase()]) {
       setSettings((s) => ({ ...s, tool: toolShortcuts[e.key.toLowerCase()] }))
-    } else if (!mod && selectedAnswer && ['1', '2', '3'].includes(e.key)) {
+    } else if (!mod && selectedAnswer && ['1', '2', '3', '4'].includes(e.key)) {
       const [qi, ai] = selectedAnswer.split('-').map(Number)
-      setVerdict(qi, ai, e.key === '1' ? true : e.key === '2' ? false : null)
+      setVerdict(
+        qi,
+        ai,
+        e.key === '1'
+          ? true
+          : e.key === '2'
+            ? false
+            : e.key === '3'
+              ? 'partial'
+              : null
+      )
     }
   })
   useEffect(() => {
@@ -473,6 +512,8 @@ function EditorSession({
     selectedAnswer,
     onSetVerdict: setVerdict,
     onSetMark: setMark,
+    onSetErrorType: setErrorType,
+    errorTypeOf,
     onSetComment: (qi: number, ai: number, text: string) =>
       editor.setComment(verdictKey(qi, ai), text),
     onConfirm: confirm,
@@ -486,15 +527,40 @@ function EditorSession({
     (acc, q, qi) => {
       q.answers.forEach((a, ai) => {
         const v = verdictOf(qi, ai)
-        acc[v === true ? 'correct' : v === false ? 'wrong' : 'unknown'] += 1
+        acc[
+          v === true
+            ? 'correct'
+            : v === false
+              ? 'wrong'
+              : v === 'partial'
+                ? 'partial'
+                : 'unknown'
+        ] += 1
         if (a.needs_review && !(verdictKey(qi, ai) in snapshot.verdicts)) {
           acc.flagged += 1
         }
       })
       return acc
     },
-    { correct: 0, wrong: 0, unknown: 0, flagged: 0 }
+    { correct: 0, wrong: 0, partial: 0, unknown: 0, flagged: 0 }
   )
+  // 得分：有半对时才在标题栏显示
+  const scoreTotal = questions.reduce(
+    (sum, q, qi) =>
+      sum +
+      q.answers.reduce(
+        (s, a, ai) => s + scoreOf(verdictOf(qi, ai)) * (a.full_score ?? 1),
+        0
+      ),
+    0
+  )
+  const scoreFull = questions.reduce(
+    (sum, q) => sum + q.answers.reduce((s, a) => s + (a.full_score ?? 1), 0),
+    0
+  )
+  // 有半对时写在卷面右上角的红笔得分；作文分优先
+  const half = (v: number) => Math.round(v * 2) / 2
+  const scoreText = `${fmtScore(half(scoreTotal))}/${fmtScore(half(scoreFull))}`
 
   return (
     <div className='flex h-full min-h-0 flex-col'>
@@ -509,6 +575,16 @@ function EditorSession({
           <span className='rounded bg-red-500/15 px-1.5 py-0.5 text-red-700 dark:text-red-400'>
             错 {counts.wrong}
           </span>
+          {counts.partial > 0 && (
+            <span className='rounded bg-orange-500/15 px-1.5 py-0.5 text-orange-700 dark:text-orange-400'>
+              半对 {counts.partial}
+            </span>
+          )}
+          {counts.partial > 0 && (
+            <span className='rounded bg-muted px-1.5 py-0.5 text-foreground'>
+              得分 {scoreText}
+            </span>
+          )}
           <span className='rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-700 dark:text-amber-400'>
             待定 {counts.unknown}
           </span>
@@ -605,7 +681,10 @@ function EditorSession({
           <PaperStage
             readOnly={readOnly}
             ref={stageRef}
-            scoreText={essayScoreText(result)}
+            scoreText={
+              essayScoreText(result) ??
+              (counts.partial > 0 ? scoreText : undefined)
+            }
             pendingTextRequest={placeText}
             onPendingTextHandled={() => setPlaceText(null)}
             imageUrl={gradingApi.imageUrl(result.page_id)}

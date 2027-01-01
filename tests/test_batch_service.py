@@ -222,7 +222,7 @@ sys.stdin.readline()
         self.assertIsNone(answers[1]["ai_is_correct"])
         self.assertEqual(answers[0]["teacher_comment"], "复核正确")
         self.assertEqual(result["stats"], {"questions": 1, "answers": 2, "correct": 1,
-                                           "wrong": 1, "unknown": 0})
+                                           "wrong": 1, "partial": 0, "unknown": 0})
         self.assertTrue(self.page(batch_id)["reviewed"])
         self.assertEqual(self.service.combined_result(batch_id)["stats"], result["stats"])
         with self.assertRaises(ValueError):

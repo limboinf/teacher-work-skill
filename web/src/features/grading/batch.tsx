@@ -32,6 +32,7 @@ import { BatchMenu } from './batch-menu'
 import { BatchRoster } from './classes/batch-roster'
 import { PaperEditor } from './editor/paper-editor'
 import { QuestionStrip } from './editor/question-strip'
+import { JointGradingDialog } from './joint-grading'
 import { GradingProgress } from './progress'
 import { useFocusMode } from './use-focus-mode'
 
@@ -139,6 +140,13 @@ export function GradingBatch({
               key={batch.id}
               batchId={batch.id}
               batchTitle={batch.title}
+            />
+          )}
+          {batch && !readOnly && pages.length >= 2 && (
+            <JointGradingDialog
+              key={`joint-${batch.id}`}
+              batchId={batch.id}
+              pages={pages}
             />
           )}
           {batch && !readOnly && <BatchMenu batch={batch} />}
@@ -285,6 +293,13 @@ function PageStatus({
     <div className='flex h-full flex-col items-center justify-center gap-3 p-6 text-center'>
       <AlertTriangle className='size-8 text-amber-500' />
       <p className='font-medium'>{pageStatusLabel[page.status]}</p>
+      {page.joint_group && (
+        <p className='text-xs text-muted-foreground'>
+          {page.joint_role === 'member'
+            ? '这一页随联合任务一起批改，结果会自动拆回'
+            : '这一页是联合任务的主页，其余页随它一起批改'}
+        </p>
+      )}
       {page.error && (
         <p className='max-w-md text-sm text-muted-foreground'>{page.error}</p>
       )}

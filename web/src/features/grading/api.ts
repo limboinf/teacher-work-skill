@@ -164,6 +164,7 @@ export type PageStatus =
   | 'submitting'
   | 'polling'
   | 'timeout'
+  | 'joint_wait'
   | 'done'
   | 'failed'
   | 'uncertain'
@@ -197,6 +198,9 @@ export type PageInfo = {
   position: number
   name: string
   status: PageStatus
+  // 多图联合批改：同一任务的页共享 group；leader 负责提交/轮询，member 跟随
+  joint_group?: string | null
+  joint_role?: 'leader' | 'member' | null
   job_id: string | null
   error: string | null
   reviewed: boolean
@@ -331,9 +335,21 @@ export type MarkPlacement = { dx: number; dy: number; hidden: boolean }
 
 export const DEFAULT_MARK: MarkPlacement = { dx: 0, dy: 0, hidden: false }
 
+// 判定四态：true 对 / false 错 / 'partial' 半对 / null 待定（半对来自老师改判或 LLM 复核）
+export type Verdict = boolean | 'partial' | null
+
+export const ERROR_TYPES = {
+  calculation: '计算错误',
+  concept: '概念不清',
+  misread: '审题错误',
+  steps: '步骤缺失',
+  handwriting: '书写不规范',
+} as const
+export type ErrorType = keyof typeof ERROR_TYPES
+
 export type Answer = {
   handwriting: string
-  is_correct: boolean | null
+  is_correct: Verdict
   ai_is_correct?: boolean | null
   right_answer: string
   analysis: string
@@ -345,6 +361,12 @@ export type Answer = {
   llm_review?: LlmReview
   mark?: MarkPlacement
   teacher_comment?: string
+  // 错因（AI 规则分类，老师可改）；full_score 为该空分值（默认 1）
+  error_type?: ErrorType | null
+  error_type_label?: string | null
+  error_types?: ErrorType[]
+  _error_type_touched?: boolean
+  full_score?: number
 }
 
 export type Question = {
@@ -359,6 +381,8 @@ export type Question = {
   knowledge_points: string[]
   review_flags?: string[]
   answers: Answer[]
+  score?: number
+  full_score?: number
 }
 
 export type PathAnnotation = {
@@ -389,6 +413,8 @@ export type ResultPage = {
   height: number
   questions: Question[]
   teacher_annotations?: Annotation[]
+  score?: number
+  full_score?: number
 }
 
 export type PageResult = {
@@ -409,9 +435,10 @@ export type PageResult = {
 export type VerdictChange = {
   question_index: number
   answer_index: number
-  is_correct?: boolean | null
+  is_correct?: Verdict
   confirm?: boolean
   teacher_comment?: string
+  error_type?: ErrorType | null
 }
 
 export type MarkChange = MarkPlacement & {
@@ -582,6 +609,11 @@ export const gradingApi = {
   exportZipUrl: (batchId: string) =>
     `/api/batches/${batchId}/export/images.zip`,
   exportPdfUrl: (batchId: string) => `/api/batches/${batchId}/export/print.pdf`,
+  gradeJointly: (batchId: string, pageIds: string[]) =>
+    request<{ group: string; page_ids: string[]; running: boolean }>(
+      `/api/batches/${batchId}/joint`,
+      json('POST', { page_ids: pageIds })
+    ),
   cropUrl: (pageId: string, crop: CropRect, max = 480) => {
     const query = new URLSearchParams({
       x: String(crop.x),
@@ -595,12 +627,16 @@ export const gradingApi = {
 }
 
 export const inProgress = (status: PageStatus) =>
-  status === 'pending' || status === 'submitting' || status === 'polling'
+  status === 'pending' ||
+  status === 'submitting' ||
+  status === 'polling' ||
+  status === 'joint_wait'
 
 export const pageStatusLabel: Record<PageStatus, string> = {
   pending: '排队中',
   submitting: '提交中',
   polling: 'AI 批改中',
+  joint_wait: '联合批改中',
   timeout: '查询中断',
   done: '已批改',
   failed: '批改失败',

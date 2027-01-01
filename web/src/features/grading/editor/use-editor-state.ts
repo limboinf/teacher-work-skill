@@ -1,13 +1,19 @@
 import { useReducer } from 'react'
-import { type Annotation, type MarkPlacement } from '../api'
+import {
+  type Annotation,
+  type ErrorType,
+  type MarkPlacement,
+  type Verdict,
+} from '../api'
 
-// 一次可撤销的编辑快照：老师笔迹 + 改判 + 判定标记摆放 + 批语 + 确认（键为 "题序-作答序"）
+// 一次可撤销的编辑快照：老师笔迹 + 改判 + 判定标记摆放 + 批语 + 确认 + 错因（键为 "题序-作答序"）
 export type Snapshot = {
   items: Annotation[]
-  verdicts: Record<string, boolean | null>
+  verdicts: Record<string, Verdict>
   marks: Record<string, MarkPlacement>
   comments: Record<string, string>
   confirms: Record<string, true>
+  errorTypes: Record<string, ErrorType | null>
 }
 
 export const emptySnapshot = (): Snapshot => ({
@@ -16,6 +22,7 @@ export const emptySnapshot = (): Snapshot => ({
   marks: {},
   comments: {},
   confirms: {},
+  errorTypes: {},
 })
 
 type State = { present: Snapshot; past: Snapshot[]; future: Snapshot[] }
@@ -91,8 +98,10 @@ export function useEditorState(initial: Snapshot) {
         ...s,
         items: s.items.map((i) => (i.id === item.id ? item : i)),
       })),
-    setVerdict: (key: string, value: boolean | null) =>
+    setVerdict: (key: string, value: Verdict) =>
       commit((s) => ({ ...s, verdicts: { ...s.verdicts, [key]: value } })),
+    setErrorType: (key: string, value: ErrorType | null) =>
+      commit((s) => ({ ...s, errorTypes: { ...s.errorTypes, [key]: value } })),
     setMark: (key: string, mark: MarkPlacement) =>
       commit((s) => ({ ...s, marks: { ...s.marks, [key]: mark } })),
     setComment: (key: string, text: string) =>

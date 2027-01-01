@@ -3,6 +3,7 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  CircleDashed,
   HelpCircle,
   MessageSquare,
   X,
@@ -10,7 +11,20 @@ import {
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { type Answer, type LlmReview } from '../api'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  ERROR_TYPES,
+  type Answer,
+  type ErrorType,
+  type LlmReview,
+  type Verdict,
+} from '../api'
 import { plainText } from './math-text'
 import { QUICK_COMMENTS, readRecentComments, verdictText } from './review-rules'
 import { RichText } from './rich-text'
@@ -23,7 +37,12 @@ const llmVerdictText = (review: LlmReview) =>
 const normalize = (text: string) =>
   plainText(text).replace(/[\s.。,，;；]/g, '')
 
-const options = [
+const options: {
+  value: Verdict
+  label: string
+  icon: typeof Check
+  on: string
+}[] = [
   {
     value: true,
     label: '对',
@@ -37,26 +56,36 @@ const options = [
     on: 'bg-red-600 text-white border-red-600',
   },
   {
+    value: 'partial',
+    label: '半对',
+    icon: CircleDashed,
+    on: 'bg-orange-500 text-white border-orange-500',
+  },
+  {
     value: null,
     label: '待定',
     icon: HelpCircle,
     on: 'bg-amber-500 text-white border-amber-500',
   },
-] as const
+]
+const NONE = '__none__'
 
 export type AnswerReviewCardProps = {
   answer: Answer
-  value: boolean | null
+  value: Verdict
   readOnly: boolean
   comment: string
   confirmed: boolean
   essayEngine?: boolean
   selected?: boolean
   onSelect?: () => void
-  onSetVerdict: (value: boolean | null) => void
+  onSetVerdict: (value: Verdict) => void
   onSetComment: (text: string) => void
   onConfirm: () => void
   onAdoptLlm: () => void
+  // 错因：判错时可选；value 为服务器/老师当前选择，onChange 为空表示清空
+  errorType?: ErrorType | null
+  onSetErrorType?: (value: ErrorType | null) => void
   showAnalysis?: boolean
   header?: React.ReactNode
   children?: React.ReactNode
@@ -75,6 +104,8 @@ export function AnswerReviewCard({
   onSetComment,
   onConfirm,
   onAdoptLlm,
+  errorType,
+  onSetErrorType,
   showAnalysis = false,
   header,
   children,
@@ -178,10 +209,48 @@ export function AnswerReviewCard({
         </div>
       )}
 
+      {value === false && (errorType || onSetErrorType) && (
+        <div className='flex items-center gap-1.5 text-xs'>
+          <span className='shrink-0 text-muted-foreground'>错因</span>
+          {readOnly || !onSetErrorType ? (
+            <span className='rounded bg-orange-500/10 px-1.5 py-0.5 text-orange-800 dark:text-orange-200'>
+              {errorType ? ERROR_TYPES[errorType] : '未分类'}
+            </span>
+          ) : (
+            <Select
+              value={errorType ?? NONE}
+              onValueChange={(v) =>
+                onSetErrorType(v === NONE ? null : (v as ErrorType))
+              }
+            >
+              <SelectTrigger
+                aria-label='错因'
+                className='h-7 flex-1 bg-background text-xs'
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>未分类（按 AI 建议）</SelectItem>
+                {Object.entries(ERROR_TYPES).map(([key, label]) => (
+                  <SelectItem key={key} value={key}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {!readOnly && onSetErrorType && !errorType && a.error_type && (
+            <span className='text-[11px] text-muted-foreground'>
+              AI 建议：{ERROR_TYPES[a.error_type]}
+            </span>
+          )}
+        </div>
+      )}
+
       {readOnly ? (
         <p className='text-xs'>最终判定：{verdictText(value)}</p>
       ) : (
-        <div className='grid grid-cols-3 gap-1'>
+        <div className='grid grid-cols-4 gap-1'>
           {options.map(({ value: v, label, icon: Icon, on }) => (
             <button
               key={label}
