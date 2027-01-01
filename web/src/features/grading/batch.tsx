@@ -19,6 +19,7 @@ import { Header } from '@/components/layout/header'
 import { Main } from '@/components/layout/main'
 import { ProfileDropdown } from '@/components/profile-dropdown'
 import { ThemeSwitch } from '@/components/theme-switch'
+import { AnswerKeyDialog } from './answer-key'
 import {
   type PageInfo,
   batchProfileLabel,
@@ -146,6 +147,13 @@ export function GradingBatch({
             <JointGradingDialog
               key={`joint-${batch.id}`}
               batchId={batch.id}
+              pages={pages}
+            />
+          )}
+          {batch && !readOnly && (
+            <AnswerKeyDialog
+              key={`key-${batch.id}`}
+              batch={batch}
               pages={pages}
             />
           )}

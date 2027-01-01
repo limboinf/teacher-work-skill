@@ -35,6 +35,7 @@ from .grading_profiles import (
 )
 from .learning_report import build_learning_report, essay_summary, review_checklist
 from .roster import ensure_schema
+from .answer_key import ensure_schema as ensure_answer_key_schema
 from .error_types import ERROR_TYPES, apply_error_types
 from . import homework_marker as marker
 
@@ -56,7 +57,7 @@ _BATCH_PROFILE_COLUMNS = {"subject": "TEXT", "grade": "TEXT",
                           "task_type": "TEXT", "engine": "TEXT",
                           "essay_full_score": "INTEGER"}
 _PAGE_FIELDS = ("id,batch_id,position,name,status,job_id,error,reviewed,image_path,"
-                "width,height,student_id," + ",".join(_PROGRESS_COLUMNS))
+                "width,height,student_id,submission_id,submission_page," + ",".join(_PROGRESS_COLUMNS))
 _STATS = ("questions", "answers", "correct", "wrong", "partial", "unknown")
 VERDICT_VALUES = (True, False, None, "partial")
 _REGISTRY_LOCK = threading.RLock()
@@ -176,9 +177,10 @@ class BatchService:
             for name, kind in _PROGRESS_COLUMNS.items():
                 if name not in existing:
                     db.execute(f"ALTER TABLE pages ADD COLUMN {name} {kind}")
-        # 班级/学生表与批次、页面的归属列（名单功能）
+        # 班级/学生表与批次、页面的归属列（名单功能）；标准答案批改的表与列
         with self._db() as db:
             ensure_schema(db)
+            ensure_answer_key_schema(db)
         # 只在能取得执行锁时恢复，避免 rerun 将仍在运行的提交误判为中断。
         lock = self._try_execution_lock()
         if lock is not None:

@@ -1,5 +1,6 @@
 import {
   ClipboardCheck,
+  FileCheck2,
   KeyRound,
   Palette,
   Settings,
@@ -16,6 +17,7 @@ const teacherNavGroups: NavGroup[] = [
     items: [
       { title: '作业批改', url: '/grading', icon: ClipboardCheck },
       { title: '班级与名单', url: '/classes', icon: Users },
+      { title: '答案模板', url: '/papers', icon: FileCheck2 },
     ],
   },
   {

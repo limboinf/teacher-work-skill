@@ -222,6 +222,11 @@ export type Batch = BatchSummary & {
   eta_seconds: number
   class_id?: string | null
   class_name?: string | null
+  // 标准答案批改：ai_only（默认）/ answer_key；绑定的模板版本与生效运行
+  grading_mode?: 'ai_only' | 'answer_key'
+  paper_version_id?: string | null
+  grading_run_id?: string | null
+  batch_revision?: number
 }
 
 // 单次作业学情报告（app/learning_report.py）；只反映本次作业，不做长期推断

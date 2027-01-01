@@ -24,6 +24,8 @@ from .learning_report import learning_report_html, learning_report_markdown
 from .llm_review import reviewer_from_env
 from .report_exports import crop_image, export_marked_images, pdf_from_images, safe_name, zip_marked_images
 from .roster import RosterService, mistakes_html
+from .answer_key import AnswerKeyService
+from .paper_templates import TemplateStore, parse_answer_text
 
 ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(ROOT / ".env")
@@ -31,6 +33,8 @@ load_dotenv(ROOT / ".env")
 DATA_ROOT = Path(os.environ.get("TEACHER_WORK_DATA_DIR", ROOT / "reports" / "workbench"))
 service = BatchService(DATA_ROOT, secondary_reviewer=reviewer_from_env())
 roster = RosterService(service.db_path, combined_result=service.combined_result, image_bytes=service.page_image_bytes)
+answer_keys = AnswerKeyService(service)
+templates = TemplateStore(service.db_path)
 app = FastAPI(title="批改台 API")
 app.state.auth = AuthService(service.db_path,
                              cookie_secure=os.environ.get("TEACHER_INSECURE_LOCAL_COOKIE") != "1",
@@ -168,6 +172,10 @@ def get_batch(batch_id: str, identity: Identity = Depends(teacher_identity)):
     return {
         **_describe_batches([batch], identity)[0],
         "class_name": classes.get(batch.get("class_id")),
+        "grading_mode": batch.get("grading_mode") or "ai_only",
+        "paper_version_id": batch.get("paper_version_id"),
+        "grading_run_id": batch.get("grading_run_id"),
+        "batch_revision": batch.get("revision") or 0,
         "pages": pages,
         "running": service.is_running(batch_id),
     }
@@ -730,3 +738,130 @@ def export_by_student(batch_id: str, identity: Identity = Depends(teacher_identi
         raise HTTPException(400, str(error)) from None
     return Response(data, media_type="application/zip",
                     headers={"Content-Disposition": _attachment(f"{safe_name(batch['title'])}-按学生.zip")})
+
+
+# ---------- 标准答案批改 ----------
+
+def _key_or_404(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except ValueError as error:
+        raise HTTPException(404 if "不存在" in str(error) else 400, str(error)) from None
+
+
+class PaperCreate(BaseModel):
+    name: str
+    edition: str | None = None
+
+
+class TemplateBody(BaseModel):
+    questions: list[dict]
+    name: str | None = None
+    edition: str | None = None
+
+
+class GroupsBody(BaseModel):
+    groups: list[dict]
+
+
+class BindBody(BaseModel):
+    paper_version_id: str
+
+
+class PreviewBody(BaseModel):
+    paper_version_id: str | None = None
+
+
+class PublishBody(BaseModel):
+    grading_run_id: str
+
+
+@app.get("/api/papers")
+def list_papers(identity: Identity = Depends(teacher_identity)):
+    return templates.list_papers(school_id=identity.school_id, owner_user_id=identity.user_id)
+
+
+@app.post("/api/papers")
+def create_paper(body: PaperCreate, identity: Identity = Depends(teacher_identity)):
+    return _key_or_404(templates.create_paper, name=body.name, edition=body.edition or "",
+                      school_id=identity.school_id, owner_user_id=identity.user_id)
+
+
+@app.get("/api/papers/{paper_id}")
+def get_paper(paper_id: str, identity: Identity = Depends(teacher_identity)):
+    scope = {"school_id": identity.school_id, "owner_user_id": identity.user_id}
+    paper = _key_or_404(templates.get_paper, paper_id, **scope)
+    paper["versions"] = templates.list_versions(paper_id, **scope)
+    paper["latest_confirmed"] = templates.latest_confirmed(paper_id, **scope)
+    return paper
+
+
+@app.post("/api/papers/{paper_id}/versions")
+def create_version(paper_id: str, body: TemplateBody, identity: Identity = Depends(teacher_identity)):
+    doc = {"name": body.name, "edition": body.edition, "questions": body.questions}
+    return _key_or_404(templates.create_draft, paper_id, doc, created_by=identity.user_id,
+                       school_id=identity.school_id, owner_user_id=identity.user_id)
+
+
+@app.post("/api/papers/{paper_id}/versions/{version_id}/confirm")
+def confirm_version(paper_id: str, version_id: str, identity: Identity = Depends(teacher_identity)):
+    current = _key_or_404(templates.get_version, version_id, school_id=identity.school_id, owner_user_id=identity.user_id)
+    if current["paper_id"] != paper_id:
+        raise HTTPException(404, "模板版本不存在")
+    try:
+        return templates.confirm(paper_id, confirmed_by=identity.user_id,
+                                 school_id=identity.school_id, owner_user_id=identity.user_id)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from None
+
+
+@app.post("/api/papers/parse-answers")
+def parse_answers(body: dict, identity: Identity = Depends(teacher_identity)):
+    """粘贴的答案文本 → 模板草稿槽位（纯解析，不落库）。"""
+    return {"slots": parse_answer_text(str(body.get("text") or ""))}
+
+
+@app.post("/api/batches/{batch_id}/answer-key/bind")
+def bind_answer_key(batch_id: str, body: BindBody, identity: Identity = Depends(teacher_identity)):
+    _batch_or_404(batch_id, identity)
+    return _key_or_404(answer_keys.bind_template, batch_id, body.paper_version_id,
+                       school_id=identity.school_id, owner_user_id=identity.user_id)
+
+
+@app.get("/api/batches/{batch_id}/answer-key/submissions")
+def list_submissions(batch_id: str, identity: Identity = Depends(teacher_identity)):
+    _batch_or_404(batch_id, identity, read_only=True)
+    return {"groups": answer_keys.list_submissions(batch_id), "suggested": answer_keys.suggest_groups(batch_id)}
+
+
+@app.put("/api/batches/{batch_id}/answer-key/submissions")
+def group_submissions(batch_id: str, body: GroupsBody, identity: Identity = Depends(teacher_identity)):
+    _batch_or_404(batch_id, identity)
+    return {"groups": _key_or_404(answer_keys.group_submissions, batch_id, body.groups,
+                                  school_id=identity.school_id, owner_user_id=identity.user_id)}
+
+
+@app.post("/api/batches/{batch_id}/answer-key/preview")
+def preview_answer_key(batch_id: str, body: PreviewBody | None = None, identity: Identity = Depends(teacher_identity)):
+    _batch_or_404(batch_id, identity)
+    target = body.paper_version_id if body and body.paper_version_id else None
+    return _key_or_404(answer_keys.preview, batch_id, school_id=identity.school_id,
+                       owner_user_id=identity.user_id, paper_version_id=target)
+
+
+@app.post("/api/batches/{batch_id}/answer-key/publish")
+def publish_answer_key(batch_id: str, body: PublishBody, identity: Identity = Depends(teacher_identity)):
+    _batch_or_404(batch_id, identity)
+    try:
+        return answer_keys.publish(batch_id, body.grading_run_id, school_id=identity.school_id,
+                                   owner_user_id=identity.user_id)
+    except ValueError as error:
+        code = 409 if "输入已变化" in str(error) else 404 if "不存在" in str(error) else 400
+        raise HTTPException(code, str(error)) from None
+
+
+@app.get("/api/batches/{batch_id}/answer-key")
+def current_answer_key(batch_id: str, identity: Identity = Depends(teacher_identity)):
+    _batch_or_404(batch_id, identity, read_only=True)
+    snapshot = answer_keys.current_snapshot(batch_id)
+    return {"snapshot": snapshot}

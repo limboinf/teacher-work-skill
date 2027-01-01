@@ -18,7 +18,7 @@ class TenantAPITests(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         with patch.dict(os.environ, {"TEACHER_WORK_DATA_DIR": cls.tmp.name, "TEACHER_INSECURE_LOCAL_COOKIE": "1"}):
-            cls.api = importlib.import_module("app.api")
+            cls.api = importlib.reload(importlib.import_module("app.api"))
         cls.auth = cls.api.app.state.auth
         admin = cls.auth.bootstrap_admin("platform@example.com", "平台管理员")
         with cls.auth._db() as db:

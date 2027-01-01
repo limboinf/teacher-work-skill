@@ -21,10 +21,12 @@ import { Route as errors403RouteImport } from './routes/(errors)/403'
 import { Route as errors401RouteImport } from './routes/(errors)/401'
 import { Route as AuthenticatedSettingsRouteRouteImport } from './routes/_authenticated/settings/route'
 import { Route as AuthenticatedSettingsIndexRouteImport } from './routes/_authenticated/settings/index'
+import { Route as AuthenticatedPapersIndexRouteImport } from './routes/_authenticated/papers/index'
 import { Route as AuthenticatedGradingIndexRouteImport } from './routes/_authenticated/grading/index'
 import { Route as AuthenticatedClassesIndexRouteImport } from './routes/_authenticated/classes/index'
 import { Route as AuthenticatedSettingsSecurityRouteImport } from './routes/_authenticated/settings/security'
 import { Route as AuthenticatedSettingsAppearanceRouteImport } from './routes/_authenticated/settings/appearance'
+import { Route as AuthenticatedPapersPaperIdRouteImport } from './routes/_authenticated/papers/$paperId'
 import { Route as AuthenticatedGradingCaptureRouteImport } from './routes/_authenticated/grading/capture'
 import { Route as AuthenticatedGradingBatchIdRouteImport } from './routes/_authenticated/grading/$batchId'
 import { Route as AuthenticatedClassesClassIdRouteImport } from './routes/_authenticated/classes/$classId'
@@ -92,6 +94,12 @@ const AuthenticatedSettingsIndexRoute =
     path: '/',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
   } as any)
+const AuthenticatedPapersIndexRoute =
+  AuthenticatedPapersIndexRouteImport.update({
+    id: '/papers/',
+    path: '/papers/',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedGradingIndexRoute =
   AuthenticatedGradingIndexRouteImport.update({
     id: '/grading/',
@@ -115,6 +123,12 @@ const AuthenticatedSettingsAppearanceRoute =
     id: '/appearance',
     path: '/appearance',
     getParentRoute: () => AuthenticatedSettingsRouteRoute,
+  } as any)
+const AuthenticatedPapersPaperIdRoute =
+  AuthenticatedPapersPaperIdRouteImport.update({
+    id: '/papers/$paperId',
+    path: '/papers/$paperId',
+    getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedGradingCaptureRoute =
   AuthenticatedGradingCaptureRouteImport.update({
@@ -161,10 +175,12 @@ export interface FileRoutesByFullPath {
   '/classes/$classId': typeof AuthenticatedClassesClassIdRoute
   '/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
   '/grading/capture': typeof AuthenticatedGradingCaptureRoute
+  '/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/classes/': typeof AuthenticatedClassesIndexRoute
   '/grading/': typeof AuthenticatedGradingIndexRoute
+  '/papers/': typeof AuthenticatedPapersIndexRoute
   '/settings/': typeof AuthenticatedSettingsIndexRoute
   '/classes/students/$studentId': typeof AuthenticatedClassesStudentsStudentIdRoute
   '/grading/$batchId/report': typeof AuthenticatedGradingBatchIdReportRoute
@@ -182,10 +198,12 @@ export interface FileRoutesByTo {
   '/classes/$classId': typeof AuthenticatedClassesClassIdRoute
   '/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
   '/grading/capture': typeof AuthenticatedGradingCaptureRoute
+  '/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/classes': typeof AuthenticatedClassesIndexRoute
   '/grading': typeof AuthenticatedGradingIndexRoute
+  '/papers': typeof AuthenticatedPapersIndexRoute
   '/settings': typeof AuthenticatedSettingsIndexRoute
   '/classes/students/$studentId': typeof AuthenticatedClassesStudentsStudentIdRoute
   '/grading/$batchId/report': typeof AuthenticatedGradingBatchIdReportRoute
@@ -206,10 +224,12 @@ export interface FileRoutesById {
   '/_authenticated/classes/$classId': typeof AuthenticatedClassesClassIdRoute
   '/_authenticated/grading/$batchId': typeof AuthenticatedGradingBatchIdRouteWithChildren
   '/_authenticated/grading/capture': typeof AuthenticatedGradingCaptureRoute
+  '/_authenticated/papers/$paperId': typeof AuthenticatedPapersPaperIdRoute
   '/_authenticated/settings/appearance': typeof AuthenticatedSettingsAppearanceRoute
   '/_authenticated/settings/security': typeof AuthenticatedSettingsSecurityRoute
   '/_authenticated/classes/': typeof AuthenticatedClassesIndexRoute
   '/_authenticated/grading/': typeof AuthenticatedGradingIndexRoute
+  '/_authenticated/papers/': typeof AuthenticatedPapersIndexRoute
   '/_authenticated/settings/': typeof AuthenticatedSettingsIndexRoute
   '/_authenticated/classes/students/$studentId': typeof AuthenticatedClassesStudentsStudentIdRoute
   '/_authenticated/grading/$batchId/report': typeof AuthenticatedGradingBatchIdReportRoute
@@ -230,10 +250,12 @@ export interface FileRouteTypes {
     | '/classes/$classId'
     | '/grading/$batchId'
     | '/grading/capture'
+    | '/papers/$paperId'
     | '/settings/appearance'
     | '/settings/security'
     | '/classes/'
     | '/grading/'
+    | '/papers/'
     | '/settings/'
     | '/classes/students/$studentId'
     | '/grading/$batchId/report'
@@ -251,10 +273,12 @@ export interface FileRouteTypes {
     | '/classes/$classId'
     | '/grading/$batchId'
     | '/grading/capture'
+    | '/papers/$paperId'
     | '/settings/appearance'
     | '/settings/security'
     | '/classes'
     | '/grading'
+    | '/papers'
     | '/settings'
     | '/classes/students/$studentId'
     | '/grading/$batchId/report'
@@ -274,10 +298,12 @@ export interface FileRouteTypes {
     | '/_authenticated/classes/$classId'
     | '/_authenticated/grading/$batchId'
     | '/_authenticated/grading/capture'
+    | '/_authenticated/papers/$paperId'
     | '/_authenticated/settings/appearance'
     | '/_authenticated/settings/security'
     | '/_authenticated/classes/'
     | '/_authenticated/grading/'
+    | '/_authenticated/papers/'
     | '/_authenticated/settings/'
     | '/_authenticated/classes/students/$studentId'
     | '/_authenticated/grading/$batchId/report'
@@ -380,6 +406,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsIndexRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
     }
+    '/_authenticated/papers/': {
+      id: '/_authenticated/papers/'
+      path: '/papers'
+      fullPath: '/papers/'
+      preLoaderRoute: typeof AuthenticatedPapersIndexRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/grading/': {
       id: '/_authenticated/grading/'
       path: '/grading'
@@ -407,6 +440,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/settings/appearance'
       preLoaderRoute: typeof AuthenticatedSettingsAppearanceRouteImport
       parentRoute: typeof AuthenticatedSettingsRouteRoute
+    }
+    '/_authenticated/papers/$paperId': {
+      id: '/_authenticated/papers/$paperId'
+      path: '/papers/$paperId'
+      fullPath: '/papers/$paperId'
+      preLoaderRoute: typeof AuthenticatedPapersPaperIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/grading/capture': {
       id: '/_authenticated/grading/capture'
@@ -486,8 +526,10 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedClassesClassIdRoute: typeof AuthenticatedClassesClassIdRoute
   AuthenticatedGradingBatchIdRoute: typeof AuthenticatedGradingBatchIdRouteWithChildren
   AuthenticatedGradingCaptureRoute: typeof AuthenticatedGradingCaptureRoute
+  AuthenticatedPapersPaperIdRoute: typeof AuthenticatedPapersPaperIdRoute
   AuthenticatedClassesIndexRoute: typeof AuthenticatedClassesIndexRoute
   AuthenticatedGradingIndexRoute: typeof AuthenticatedGradingIndexRoute
+  AuthenticatedPapersIndexRoute: typeof AuthenticatedPapersIndexRoute
   AuthenticatedClassesStudentsStudentIdRoute: typeof AuthenticatedClassesStudentsStudentIdRoute
 }
 
@@ -499,8 +541,10 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedGradingBatchIdRoute:
     AuthenticatedGradingBatchIdRouteWithChildren,
   AuthenticatedGradingCaptureRoute: AuthenticatedGradingCaptureRoute,
+  AuthenticatedPapersPaperIdRoute: AuthenticatedPapersPaperIdRoute,
   AuthenticatedClassesIndexRoute: AuthenticatedClassesIndexRoute,
   AuthenticatedGradingIndexRoute: AuthenticatedGradingIndexRoute,
+  AuthenticatedPapersIndexRoute: AuthenticatedPapersIndexRoute,
   AuthenticatedClassesStudentsStudentIdRoute:
     AuthenticatedClassesStudentsStudentIdRoute,
 }
