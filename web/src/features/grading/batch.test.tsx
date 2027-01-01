@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { userEvent } from 'vitest/browser'
 import { useAuthStore } from '@/stores/auth-store'
+import { answerKeyApi, paperApi } from './answer-key-api'
 import { gradingApi, type Batch } from './api'
 import { GradingBatch } from './batch'
 
@@ -139,10 +140,13 @@ describe('school administrator grading detail permissions', () => {
     })
     const screen = await showBatch()
     await expect.element(screen.getByText('只读详情')).toBeInTheDocument()
-    // 只读查看者可以看报告，但不能重命名、补传或删除
-    await expect.element(screen.getByText('学情报告')).toBeInTheDocument()
+    // 只读查看者可以看学情讲评，但不能重命名、补传或删除
+    await expect.element(screen.getByText('学情讲评')).toBeInTheDocument()
     await expect
       .element(screen.getByRole('button', { name: '批次操作' }))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('button', { name: '更多工具' }))
       .not.toBeInTheDocument()
   })
 
@@ -206,5 +210,110 @@ describe('school administrator grading detail permissions', () => {
     await expect.element(screen.getByText('可编辑详情')).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: '逐页复核' }))
     await expect.element(screen.getByText('可编辑详情')).toBeInTheDocument()
+  })
+
+  it('shows class badge, folds advanced tools into 更多工具, and filters left thumbnails', async () => {
+    vi.spyOn(paperApi, 'listPapers').mockResolvedValue([])
+    vi.spyOn(answerKeyApi, 'submissions').mockResolvedValue({
+      groups: [],
+      suggested: [],
+    })
+    vi.spyOn(gradingApi, 'getBatch').mockResolvedValue({
+      ...batch,
+      owner_user_id: 'admin1',
+      can_edit: true,
+      class_id: 'c1',
+      class_name: '初二(3)班',
+      total: 3,
+      done: 2,
+      failed: 0,
+      pending: 1,
+      pages: [
+        {
+          ...batch.pages[0],
+          id: 'p1',
+          position: 0,
+          name: 'scan-001.png',
+          status: 'done',
+          reviewed: true,
+          student_id: 's1',
+          student_name: '张三',
+        },
+        {
+          ...batch.pages[0],
+          id: 'p2',
+          position: 1,
+          name: 'scan-002.png',
+          status: 'done',
+          reviewed: false,
+          student_id: null,
+          student_name: null,
+        },
+        {
+          ...batch.pages[0],
+          id: 'p3',
+          position: 2,
+          name: 'scan-003.png',
+          status: 'pending',
+          reviewed: false,
+          student_id: 's2',
+          student_name: '李四',
+        },
+      ],
+    })
+
+    const screen = await showBatch()
+
+    // 顶栏显示班级徽章，且低频工具收纳在「更多工具」下
+    await expect.element(screen.getByText('初二(3)班')).toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('button', { name: '更多工具' }))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('button', { name: '标准答案' }))
+      .not.toBeInTheDocument()
+
+    // 左侧缩略图突出学生名与未认领标签
+    await expect.element(screen.getByText('张三')).toBeInTheDocument()
+    await expect.element(screen.getByText('李四')).toBeInTheDocument()
+    await expect.element(screen.getByText('scan-002.png')).toBeInTheDocument()
+
+    // 筛选「待复核」（done && !reviewed）只剩 p2
+    const filterBar = screen.getByRole('group', { name: '筛选作业页' })
+    await userEvent.click(filterBar.getByRole('button', { name: /待复核/ }))
+    await expect.element(screen.getByText('scan-002.png')).toBeInTheDocument()
+    await expect
+      .element(screen.getByText('scan-001.png'))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByText('scan-003.png'))
+      .not.toBeInTheDocument()
+
+    // 筛选「未认领」（!student_id）只剩 p2
+    await userEvent.click(filterBar.getByRole('button', { name: /未认领/ }))
+    await expect.element(screen.getByText('scan-002.png')).toBeInTheDocument()
+    await expect.element(screen.getByText('张三')).not.toBeInTheDocument()
+
+    // 切回「全部」
+    await userEvent.click(filterBar.getByRole('button', { name: /全部/ }))
+    await expect.element(screen.getByText('张三')).toBeInTheDocument()
+    await expect.element(screen.getByText('李四')).toBeInTheDocument()
+
+    // 从「更多工具」打开「标准答案批改」和「跨页合并批改」
+    await userEvent.click(screen.getByRole('button', { name: '更多工具' }))
+    await userEvent.click(screen.getByText('标准答案批改'))
+    await expect
+      .element(screen.getByRole('heading', { name: '标准答案批改' }))
+      .toBeInTheDocument()
+    await userEvent.keyboard('{Escape}')
+    await expect
+      .element(screen.getByRole('heading', { name: '标准答案批改' }))
+      .not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '更多工具' }))
+    await userEvent.click(screen.getByText('跨页合并批改'))
+    await expect
+      .element(screen.getByRole('heading', { name: '跨页合并批改' }))
+      .toBeInTheDocument()
   })
 })

@@ -6,13 +6,22 @@ import {
   ArrowLeft,
   BarChart3,
   CheckCircle2,
+  FileCheck2,
+  Layers,
   Loader2,
   RotateCcw,
+  Wrench,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
@@ -37,6 +46,8 @@ import { JointGradingDialog } from './joint-grading'
 import { GradingProgress } from './progress'
 import { useFocusMode } from './use-focus-mode'
 
+type PageFilter = 'all' | 'unreviewed' | 'unbound'
+
 export function GradingBatch({
   batchId,
   pageId,
@@ -46,6 +57,9 @@ export function GradingBatch({
 }) {
   const navigate = useNavigate()
   const [view, setView] = useState<'page' | 'question'>('page')
+  const [pageFilter, setPageFilter] = useState<PageFilter>('all')
+  const [answerKeyOpen, setAnswerKeyOpen] = useState(false)
+  const [jointOpen, setJointOpen] = useState(false)
   useFocusMode()
   const { data: batch, error } = useQuery({
     queryKey: gradingKey('batch', batchId),
@@ -57,6 +71,17 @@ export function GradingBatch({
 
   const readOnly = !canEditBatch(batch)
   const pages = batch?.pages ?? []
+  const unreviewedCount = pages.filter(
+    (p) => p.status === 'done' && !p.reviewed
+  ).length
+  const unboundCount = pages.filter((p) => !p.student_id).length
+  const filteredPages =
+    pageFilter === 'unreviewed'
+      ? pages.filter((p) => p.status === 'done' && !p.reviewed)
+      : pageFilter === 'unbound'
+        ? pages.filter((p) => !p.student_id)
+        : pages
+
   const current =
     pages.find((p) => p.id === pageId) ??
     pages.find((p) => p.status === 'done') ??
@@ -78,6 +103,11 @@ export function GradingBatch({
           </Link>
         </Button>
         <span className='truncate font-semibold'>{batch?.title}</span>
+        {batch?.class_name && (
+          <Badge variant='outline' className='shrink-0'>
+            {batch.class_name}
+          </Badge>
+        )}
         {batch && batchProfileLabel(batch) && (
           <Badge
             variant='secondary'
@@ -125,17 +155,6 @@ export function GradingBatch({
               ))}
             </div>
           )}
-          {batch && batch.done > 0 && (
-            <Button size='sm' variant='outline' asChild>
-              <Link
-                to='/grading/$batchId/report'
-                params={{ batchId }}
-                title='高频错题、知识点分布与讲评清单'
-              >
-                <BarChart3 /> 学情报告
-              </Link>
-            </Button>
-          )}
           {batch && !readOnly && (
             <BatchRoster
               key={batch.id}
@@ -143,19 +162,40 @@ export function GradingBatch({
               batchTitle={batch.title}
             />
           )}
-          {batch && !readOnly && pages.length >= 2 && (
-            <JointGradingDialog
-              key={`joint-${batch.id}`}
-              batchId={batch.id}
-              pages={pages}
-            />
+          {batch && batch.done > 0 && (
+            <Button size='sm' variant='outline' asChild>
+              <Link
+                to='/grading/$batchId/report'
+                params={{ batchId }}
+                title='高频错题、知识点分布与讲评清单'
+              >
+                <BarChart3 /> 学情讲评
+              </Link>
+            </Button>
           )}
           {batch && !readOnly && (
-            <AnswerKeyDialog
-              key={`key-${batch.id}`}
-              batch={batch}
-              pages={pages}
-            />
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size='sm'
+                  variant='outline'
+                  aria-label='更多工具'
+                  title='标准答案批改、跨页合并批改等工具'
+                >
+                  <Wrench /> 更多工具
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align='end'>
+                <DropdownMenuItem onSelect={() => setAnswerKeyOpen(true)}>
+                  <FileCheck2 /> 标准答案批改
+                </DropdownMenuItem>
+                {pages.length >= 2 && (
+                  <DropdownMenuItem onSelect={() => setJointOpen(true)}>
+                    <Layers /> 跨页合并批改
+                  </DropdownMenuItem>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           {batch && !readOnly && <BatchMenu batch={batch} />}
           <ThemeSwitch />
@@ -163,6 +203,28 @@ export function GradingBatch({
           <ProfileDropdown />
         </div>
       </Header>
+      {batch && !readOnly && (
+        <>
+          <AnswerKeyDialog
+            key={`key-${batch.id}`}
+            batch={batch}
+            pages={pages}
+            open={answerKeyOpen}
+            onOpenChange={setAnswerKeyOpen}
+            hideTrigger
+          />
+          {pages.length >= 2 && (
+            <JointGradingDialog
+              key={`joint-${batch.id}`}
+              batchId={batch.id}
+              pages={pages}
+              open={jointOpen}
+              onOpenChange={setJointOpen}
+              hideTrigger
+            />
+          )}
+        </>
+      )}
       <Main fixed fluid className='p-0'>
         {error && (
           <p className='p-6 text-sm text-destructive'>{error.message}</p>
@@ -179,17 +241,77 @@ export function GradingBatch({
           ) : (
             <>
               {pages.length > 1 && (
-                <div className='w-28 shrink-0 border-e xl:w-36'>
-                  <ScrollArea className='h-full'>
+                <div className='flex w-36 shrink-0 flex-col border-e xl:w-44'>
+                  <div
+                    className='grid grid-cols-3 gap-0.5 border-b bg-muted/30 p-1.5 text-[11px]'
+                    role='group'
+                    aria-label='筛选作业页'
+                  >
+                    {[
+                      { value: 'all', label: '全部', count: pages.length },
+                      {
+                        value: 'unreviewed',
+                        label: '待复核',
+                        count: unreviewedCount,
+                      },
+                      {
+                        value: 'unbound',
+                        label: '未认领',
+                        count: unboundCount,
+                      },
+                    ].map(({ value, label, count }) => (
+                      <button
+                        key={value}
+                        type='button'
+                        aria-label={`${label} ${count}`}
+                        aria-pressed={pageFilter === value}
+                        onClick={() => setPageFilter(value as PageFilter)}
+                        className={cn(
+                          'flex flex-col items-center rounded px-1 py-1 leading-tight font-medium transition-colors',
+                          pageFilter === value
+                            ? 'bg-background text-foreground shadow-xs'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        <span>{label}</span>
+                        <span
+                          className={cn(
+                            'text-[10px] tabular-nums',
+                            pageFilter === value
+                              ? 'text-primary'
+                              : 'text-muted-foreground/80'
+                          )}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <ScrollArea className='min-h-0 flex-1'>
                     <div className='space-y-2 p-2'>
-                      {pages.map((p) => (
-                        <PageThumb
-                          key={p.id}
-                          page={p}
-                          active={p.id === current?.id}
-                          onClick={() => select(p.id)}
-                        />
-                      ))}
+                      {filteredPages.length > 0 ? (
+                        filteredPages.map((p) => (
+                          <PageThumb
+                            key={p.id}
+                            page={p}
+                            active={p.id === current?.id}
+                            onClick={() => select(p.id)}
+                          />
+                        ))
+                      ) : (
+                        <div className='space-y-1.5 px-1 py-6 text-center text-xs text-muted-foreground'>
+                          <p>没有符合条件的页面</p>
+                          <Button
+                            type='button'
+                            variant='ghost'
+                            size='sm'
+                            className='h-7 px-2 text-xs'
+                            onClick={() => setPageFilter('all')}
+                          >
+                            查看全部
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   </ScrollArea>
                 </div>
@@ -232,8 +354,10 @@ function PageThumb({
   active: boolean
   onClick: () => void
 }) {
+  const hasStudent = Boolean(page.student_id)
   return (
     <button
+      type='button'
       onClick={onClick}
       className={cn(
         'w-full overflow-hidden rounded-md border text-start transition-colors hover:bg-accent/50',
@@ -242,17 +366,28 @@ function PageThumb({
     >
       <img
         src={gradingApi.imageUrl(page.id)}
-        alt={page.name}
+        alt={page.student_name || page.name}
         className='aspect-[3/4] w-full object-cover'
         loading='lazy'
       />
       <div className='space-y-0.5 px-2 py-1.5'>
-        <div className='truncate text-xs font-medium'>{page.name}</div>
-        {page.student_name && (
-          <div className='truncate text-[11px] font-medium text-primary'>
-            {page.student_name}
+        {hasStudent ? (
+          <div className='truncate text-xs font-semibold text-foreground'>
+            {page.student_name || '已认领'}
+          </div>
+        ) : (
+          <div className='flex items-center'>
+            <span className='inline-flex items-center rounded bg-orange-100 px-1.5 py-0.5 text-[11px] font-medium text-orange-700 dark:bg-orange-950/60 dark:text-orange-300'>
+              未认领
+            </span>
           </div>
         )}
+        <div
+          className='truncate text-[11px] text-muted-foreground'
+          title={page.name}
+        >
+          {page.name}
+        </div>
         <div className='flex items-center gap-1 text-[11px] text-muted-foreground'>
           {inProgress(page.status) && (
             <Loader2 className='size-3 animate-spin' />
@@ -304,8 +439,8 @@ function PageStatus({
       {page.joint_group && (
         <p className='text-xs text-muted-foreground'>
           {page.joint_role === 'member'
-            ? '这一页随联合任务一起批改，结果会自动拆回'
-            : '这一页是联合任务的主页，其余页随它一起批改'}
+            ? '这一页正随相邻页一起跨页批改，结果会自动拆回各页'
+            : '这一页正带动相邻页一起跨页批改，结果会自动拆回各页'}
         </p>
       )}
       {page.error && (

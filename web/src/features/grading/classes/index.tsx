@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Loader2, Plus } from 'lucide-react'
+import { Camera, Loader2, Plus, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuthStore } from '@/stores/auth-store'
 import { Badge } from '@/components/ui/badge'
@@ -10,6 +10,7 @@ import {
   Card,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
@@ -36,13 +37,20 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { PageLayout } from '@/components/layout/page-layout'
-import { FALLBACK_GRADES, type GradeId, gradingApi, gradingKey } from '../api'
+import {
+  FALLBACK_GRADES,
+  FALLBACK_SUBJECTS,
+  type GradeId,
+  type SubjectId,
+  gradingApi,
+  gradingKey,
+} from '../api'
 import { type ClassMode, rosterApi, rosterKey } from '../roster-api'
 
 const MODE_OPTIONS: { value: ClassMode; label: string; hint: string }[] = [
+  { value: 'name', label: '实名', hint: '常用模式，需先确认已获家长授权' },
   { value: 'alias', label: '化名', hint: '只记小名或代号，最省心' },
   { value: 'id', label: '学号', hint: '只记学号，不含姓名' },
-  { value: 'name', label: '实名', hint: '需要先确认已获家长授权' },
 ]
 
 export function Classes() {
@@ -51,6 +59,13 @@ export function Classes() {
     queryKey: rosterKey('classes'),
     queryFn: rosterApi.listClasses,
   })
+  const options = useQuery({
+    queryKey: gradingKey('options'),
+    queryFn: gradingApi.getOptions,
+    staleTime: 5 * 60 * 1000,
+  })
+  const gradeList = options.data?.grades ?? FALLBACK_GRADES
+  const subjectList = options.data?.subjects ?? FALLBACK_SUBJECTS
 
   return (
     <PageLayout
@@ -75,37 +90,66 @@ export function Classes() {
         </p>
       )}
       <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
-        {classes.data?.map((cls) => (
-          <Link
-            key={cls.id}
-            to='/classes/$classId'
-            params={{ classId: cls.id }}
-          >
-            <Card className='gap-2 py-4 transition-colors hover:bg-accent/40'>
-              <CardHeader className='px-4'>
-                <CardTitle className='truncate text-base'>{cls.name}</CardTitle>
-                <CardDescription>
-                  {cls.created_at.slice(0, 10)}
-                  {user?.role === 'school_admin' &&
-                    !cls.can_edit &&
-                    ` · ${cls.owner_name || '本校老师'}的班级 · 只读`}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className='flex flex-wrap gap-2 px-4 text-xs'>
-                <Badge variant='secondary'>
-                  {cls.student_count ?? 0} 名学生
-                </Badge>
-                <Badge variant='outline'>{cls.mode_label}名单</Badge>
-                {cls.grade && (
-                  <Badge variant='outline'>
-                    {FALLBACK_GRADES.find((g) => g.id === cls.grade)?.label ??
-                      cls.grade}
+        {classes.data?.map((cls) => {
+          const gradeLabel = cls.grade
+            ? (gradeList.find((g) => g.id === cls.grade)?.label ?? cls.grade)
+            : null
+          const subjectLabel = cls.subject
+            ? (subjectList.find((s) => s.id === cls.subject)?.label ??
+              cls.subject)
+            : null
+          const gradeSubject = [gradeLabel, subjectLabel]
+            .filter(Boolean)
+            .join(' · ')
+
+          return (
+            <Card
+              key={cls.id}
+              className='flex flex-col justify-between gap-3 py-4 transition-colors hover:border-foreground/25'
+            >
+              <div className='space-y-2'>
+                <CardHeader className='px-4'>
+                  <CardTitle className='truncate text-base'>
+                    <Link
+                      to='/classes/$classId'
+                      params={{ classId: cls.id }}
+                      className='underline-offset-2 hover:underline'
+                    >
+                      {cls.name}
+                    </Link>
+                  </CardTitle>
+                  <CardDescription>
+                    {cls.created_at.slice(0, 10)}
+                    {user?.role === 'school_admin' &&
+                      !cls.can_edit &&
+                      ` · ${cls.owner_name || '本校老师'}的班级 · 只读`}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className='flex flex-wrap gap-2 px-4 text-xs'>
+                  <Badge variant='secondary'>
+                    {cls.student_count ?? 0} 名学生
                   </Badge>
-                )}
-              </CardContent>
+                  <Badge variant='outline'>{cls.mode_label}名单</Badge>
+                  {gradeSubject && (
+                    <Badge variant='outline'>{gradeSubject}</Badge>
+                  )}
+                </CardContent>
+              </div>
+              <CardFooter className='flex items-center gap-2 border-t px-4 pt-3'>
+                <Button size='sm' variant='outline' asChild>
+                  <Link to='/grading' search={{ classId: cls.id }}>
+                    <Upload className='size-3.5' /> 收作业
+                  </Link>
+                </Button>
+                <Button size='sm' variant='outline' asChild>
+                  <Link to='/grading/capture' search={{ classId: cls.id }}>
+                    <Camera className='size-3.5' /> 连拍
+                  </Link>
+                </Button>
+              </CardFooter>
             </Card>
-          </Link>
-        ))}
+          )
+        })}
       </div>
     </PageLayout>
   )
@@ -116,15 +160,17 @@ function NewClassDialog() {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [grade, setGrade] = useState<GradeId | ''>('')
-  const [mode, setMode] = useState<ClassMode>('alias')
+  const [subject, setSubject] = useState<SubjectId | ''>('')
+  const [mode, setMode] = useState<ClassMode>('name')
   const [confirmed, setConfirmed] = useState(false)
-  const grades = useQuery({
+  const options = useQuery({
     queryKey: gradingKey('options'),
     queryFn: gradingApi.getOptions,
     staleTime: 5 * 60 * 1000,
   })
-  const gradeList = grades.data?.grades ?? FALLBACK_GRADES
-  const gradeGroups = (['primary_low', 'primary_high', 'middle'] as const)
+  const gradeList = options.data?.grades ?? FALLBACK_GRADES
+  const subjectList = options.data?.subjects ?? FALLBACK_SUBJECTS
+  const gradeGroups = (['middle', 'primary_high', 'primary_low'] as const)
     .map((stage) => ({
       stage,
       label: gradeList.find((g) => g.stage === stage)?.stage_label ?? stage,
@@ -137,6 +183,7 @@ function NewClassDialog() {
       rosterApi.createClass({
         name: name.trim(),
         grade: grade || null,
+        subject: subject || null,
         mode,
         privacy_confirmed: mode === 'name' && confirmed,
       }),
@@ -144,6 +191,9 @@ function NewClassDialog() {
       toast.success(`已创建 ${cls.name}，下一步导入名单`)
       setOpen(false)
       setName('')
+      setGrade('')
+      setSubject('')
+      setMode('name')
       setConfirmed(false)
       await queryClient.invalidateQueries({ queryKey: rosterKey('classes') })
     },
@@ -178,32 +228,52 @@ function NewClassDialog() {
               id='class-name'
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder='例如：三年级 2 班'
+              placeholder='例如：初二(1)班'
               maxLength={40}
             />
           </div>
-          <div className='space-y-2'>
-            <Label htmlFor='class-grade'>年级（可选）</Label>
-            <Select
-              value={grade || undefined}
-              onValueChange={(v) => setGrade(v as GradeId)}
-            >
-              <SelectTrigger id='class-grade' className='w-full'>
-                <SelectValue placeholder='选择年级' />
-              </SelectTrigger>
-              <SelectContent>
-                {gradeGroups.map((group) => (
-                  <SelectGroup key={group.stage}>
-                    <SelectLabel>{group.label}</SelectLabel>
-                    {group.items.map((item) => (
-                      <SelectItem key={item.id} value={item.id}>
-                        {item.label}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                ))}
-              </SelectContent>
-            </Select>
+          <div className='grid gap-3 sm:grid-cols-2'>
+            <div className='space-y-2'>
+              <Label htmlFor='class-grade'>年级（可选）</Label>
+              <Select
+                value={grade}
+                onValueChange={(v) => setGrade(v as GradeId)}
+              >
+                <SelectTrigger id='class-grade' className='w-full'>
+                  <SelectValue placeholder='选择年级' />
+                </SelectTrigger>
+                <SelectContent>
+                  {gradeGroups.map((group) => (
+                    <SelectGroup key={group.stage}>
+                      <SelectLabel>{group.label}</SelectLabel>
+                      {group.items.map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className='space-y-2'>
+              <Label htmlFor='class-subject'>学科（可选）</Label>
+              <Select
+                value={subject}
+                onValueChange={(v) => setSubject(v as SubjectId)}
+              >
+                <SelectTrigger id='class-subject' className='w-full'>
+                  <SelectValue placeholder='选择学科' />
+                </SelectTrigger>
+                <SelectContent>
+                  {subjectList.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
           <div className='space-y-2'>
             <Label>名单模式</Label>

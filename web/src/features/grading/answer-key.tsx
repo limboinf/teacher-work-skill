@@ -1,6 +1,15 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { FileCheck2, Loader2, Play, RefreshCw, Users } from 'lucide-react'
+import {
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  FileCheck2,
+  Loader2,
+  Play,
+  RefreshCw,
+  Users,
+} from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,22 +53,32 @@ type Step = 'group' | 'preview' | 'done'
 export function AnswerKeyDialog({
   batch,
   pages,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+  hideTrigger = false,
 }: {
   batch: Batch
   pages: Batch['pages']
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  hideTrigger?: boolean
 }) {
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = controlledOnOpenChange ?? setUncontrolledOpen
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          size='sm'
-          variant='outline'
-          title='同一套卷子批全班：绑定标准答案，本地规则判分'
-        >
-          <FileCheck2 /> 标准答案
-        </Button>
-      </DialogTrigger>
+      {!hideTrigger && (
+        <DialogTrigger asChild>
+          <Button
+            size='sm'
+            variant='outline'
+            title='同一套卷子批全班：绑定标准答案，本地规则判分'
+          >
+            <FileCheck2 /> 标准答案
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className='sm:max-w-4xl'>
         <DialogHeader>
           <DialogTitle>标准答案批改</DialogTitle>
@@ -173,9 +192,18 @@ function GroupStep({
   const [groups, setGroups] = useState<
     { label: string; page_ids: string[] }[] | null
   >(null)
+  const allBoundToStudents =
+    pages.length > 0 && pages.every((p) => Boolean(p.student_id))
+  const [groupExpanded, setGroupExpanded] = useState(false)
+  const showGroupDetails = !allBoundToStudents || groupExpanded
   const rows = groups ?? subs.data?.suggested ?? []
   const grouped = new Set(rows.flatMap((g) => g.page_ids))
   const ungrouped = pages.filter((p) => !grouped.has(p.id))
+  const mergedCount =
+    rows.length ||
+    (subs.isLoading
+      ? new Set(pages.map((p) => p.student_id).filter(Boolean)).size
+      : 0)
 
   const group = useMutation({
     mutationFn: () => answerKeyApi.group(batchId, rows),
@@ -206,92 +234,121 @@ function GroupStep({
 
   return (
     <div className='space-y-4'>
-      <section className='space-y-2'>
-        <h3 className='flex items-center gap-2 text-sm font-semibold'>
-          <Users className='size-4' /> 答卷归组（{rows.length} 份）
-        </h3>
-        <p className='text-xs text-muted-foreground'>
-          按文件名前缀自动建议：前缀相同且带页码的算同一学生的多页。重名文件不会合并；解散后可把页面移入另一份答卷。
-        </p>
-        {rows.length > 0 ? (
-          <ul className='divide-y rounded-lg border text-sm'>
-            {rows.map((g, i) => (
-              <li
-                key={g.label + i}
-                className='flex flex-wrap items-center gap-2 px-3 py-2'
-              >
-                <span className='font-medium'>{g.label}</span>
-                <span className='text-xs text-muted-foreground'>
-                  {g.page_ids.length} 页：
-                  {g.page_ids
-                    .map((id) => pages.find((p) => p.id === id)?.name)
-                    .filter(Boolean)
-                    .join('、')}
-                </span>
-                <Button
-                  variant='ghost'
-                  size='sm'
-                  className='ms-auto'
-                  onClick={() => setGroups(rows.filter((_, j) => j !== i))}
-                >
-                  解散
-                </Button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className='text-sm text-muted-foreground'>
-            还没有归组建议，点「重新生成建议」。
+      {allBoundToStudents && (
+        <div className='flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-sm text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'>
+          <CheckCircle2 className='size-4 shrink-0 text-emerald-600 dark:text-emerald-400' />
+          <span>
+            已按学生名单自动合并为 {mergedCount}{' '}
+            份答卷（一人多页已自动归为一份）
+          </span>
+          <Button
+            type='button'
+            variant='ghost'
+            size='sm'
+            className='ms-auto h-7 px-2 text-xs text-emerald-900 hover:bg-emerald-100/80 dark:text-emerald-200 dark:hover:bg-emerald-900/60'
+            onClick={() => setGroupExpanded((prev) => !prev)}
+          >
+            {groupExpanded ? (
+              <>
+                <ChevronUp className='size-3.5' /> 收起归组明细
+              </>
+            ) : (
+              <>
+                <ChevronDown className='size-3.5' /> 展开调整归组
+              </>
+            )}
+          </Button>
+        </div>
+      )}
+
+      {showGroupDetails && (
+        <section className='space-y-2'>
+          <h3 className='flex items-center gap-2 text-sm font-semibold'>
+            <Users className='size-4' /> 答卷归组（{rows.length} 份）
+          </h3>
+          <p className='text-xs text-muted-foreground'>
+            按文件名前缀自动建议：前缀相同且带页码的算同一学生的多页。重名文件不会合并；解散后可把页面移入另一份答卷。
           </p>
-        )}
-        {ungrouped.length > 0 && (
-          <div className='space-y-1 text-xs text-amber-700 dark:text-amber-400'>
-            <p>未归组的页面不参与判分，可移入某份答卷：</p>
-            <ul className='space-y-1'>
-              {ungrouped.map((p) => (
-                <li key={p.id} className='flex flex-wrap items-center gap-2'>
-                  <span>{p.name}</span>
-                  {rows.length > 0 && (
-                    <select
-                      aria-label={`把 ${p.name} 移入答卷`}
-                      className='rounded border bg-background px-2 py-1 text-xs'
-                      value=''
-                      onChange={(e) =>
-                        setGroups(
-                          rows.map((g) =>
-                            g.label === e.target.value
-                              ? { ...g, page_ids: [...g.page_ids, p.id] }
-                              : g
-                          )
-                        )
-                      }
-                    >
-                      <option value=''>移入答卷…</option>
-                      {rows.map((g, i) => (
-                        <option key={g.label + i} value={g.label}>
-                          {g.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+          {rows.length > 0 ? (
+            <ul className='divide-y rounded-lg border text-sm'>
+              {rows.map((g, i) => (
+                <li
+                  key={g.label + i}
+                  className='flex flex-wrap items-center gap-2 px-3 py-2'
+                >
+                  <span className='font-medium'>{g.label}</span>
+                  <span className='text-xs text-muted-foreground'>
+                    {g.page_ids.length} 页：
+                    {g.page_ids
+                      .map((id) => pages.find((p) => p.id === id)?.name)
+                      .filter(Boolean)
+                      .join('、')}
+                  </span>
+                  <Button
+                    variant='ghost'
+                    size='sm'
+                    className='ms-auto'
+                    onClick={() => setGroups(rows.filter((_, j) => j !== i))}
+                  >
+                    解散
+                  </Button>
                 </li>
               ))}
             </ul>
+          ) : (
+            <p className='text-sm text-muted-foreground'>
+              还没有归组建议，点「重新生成建议」。
+            </p>
+          )}
+          {ungrouped.length > 0 && (
+            <div className='space-y-1 text-xs text-amber-700 dark:text-amber-400'>
+              <p>未归组的页面不参与判分，可移入某份答卷：</p>
+              <ul className='space-y-1'>
+                {ungrouped.map((p) => (
+                  <li key={p.id} className='flex flex-wrap items-center gap-2'>
+                    <span>{p.name}</span>
+                    {rows.length > 0 && (
+                      <select
+                        aria-label={`把 ${p.name} 移入答卷`}
+                        className='rounded border bg-background px-2 py-1 text-xs'
+                        value=''
+                        onChange={(e) =>
+                          setGroups(
+                            rows.map((g) =>
+                              g.label === e.target.value
+                                ? { ...g, page_ids: [...g.page_ids, p.id] }
+                                : g
+                            )
+                          )
+                        }
+                      >
+                        <option value=''>移入答卷…</option>
+                        {rows.map((g, i) => (
+                          <option key={g.label + i} value={g.label}>
+                            {g.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className='flex flex-wrap gap-2'>
+            <Button variant='outline' size='sm' onClick={() => setGroups(null)}>
+              <RefreshCw /> 重新生成建议
+            </Button>
+            <Button
+              size='sm'
+              onClick={() => group.mutate()}
+              disabled={!rows.length || group.isPending}
+            >
+              保存归组
+            </Button>
           </div>
-        )}
-        <div className='flex flex-wrap gap-2'>
-          <Button variant='outline' size='sm' onClick={() => setGroups(null)}>
-            <RefreshCw /> 重新生成建议
-          </Button>
-          <Button
-            size='sm'
-            onClick={() => group.mutate()}
-            disabled={!rows.length || group.isPending}
-          >
-            保存归组
-          </Button>
-        </div>
-      </section>
+        </section>
+      )}
 
       <section className='space-y-2'>
         <h3 className='text-sm font-semibold'>绑定答案模板</h3>
@@ -332,7 +389,7 @@ function GroupStep({
         )}
         <Button
           onClick={() => bind.mutate()}
-          disabled={!version || bind.isPending}
+          disabled={!version || subs.isLoading || bind.isPending}
         >
           {bind.isPending ? (
             <Loader2 className='animate-spin' />

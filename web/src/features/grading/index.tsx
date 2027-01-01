@@ -3,11 +3,14 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import {
   Camera,
+  ChevronDown,
   FileText,
+  GraduationCap,
   ImagePlus,
   Loader2,
-  ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
+  Users,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -35,6 +38,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { PageLayout } from '@/components/layout/page-layout'
+import { paperApi, paperKey } from './answer-key-api'
 import {
   FALLBACK_GRADES,
   FALLBACK_SUBJECTS,
@@ -55,10 +59,14 @@ import {
   inspectImageFile,
   type QualityIssue,
 } from './photo-quality'
+import { rosterApi, rosterKey } from './roster-api'
 
 const ALL_VALUE = '__all__'
+const UNASSIGNED_CLASS = '__unassigned__'
+const NO_PAPER_VALUE = '__none__'
 
 type SavedPref = {
+  classId?: string
   subject?: SubjectId
   grade?: GradeId
   taskType?: TaskTypeId
@@ -87,19 +95,27 @@ function writeSavedPref(idKey: string, pref: SavedPref) {
 }
 
 export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
-  void initialClassId
   const navigate = useNavigate()
   const user = useAuthStore((s) => s.auth.user)
   const idKey = identityKey(user)
   const [savedPref] = useState<SavedPref>(() => readSavedPref(idKey))
 
+  const [prevInitialClassId, setPrevInitialClassId] = useState(initialClassId)
+  const [selectedClassId, setSelectedClassId] = useState<string>(
+    initialClassId ?? savedPref.classId ?? ''
+  )
+  const [selectedPaperVersionId, setSelectedPaperVersionId] = useState('')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+
   const [items, setItems] = useState<UploadItem[]>([])
   const files = items.map((item) => item.file)
   const [title, setTitle] = useState('')
-  const [subject, setSubject] = useState<SubjectId | ''>(
+  const [manualSubject, setManualSubject] = useState<SubjectId | ''>(
     savedPref.subject ?? ''
   )
-  const [grade, setGrade] = useState<GradeId | ''>(savedPref.grade ?? '')
+  const [manualGrade, setManualGrade] = useState<GradeId | ''>(
+    savedPref.grade ?? ''
+  )
   const [taskType, setTaskType] = useState<TaskTypeId>(
     savedPref.taskType ?? 'general'
   )
@@ -107,8 +123,17 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
   const [essayFullScore, setEssayFullScore] = useState('')
   const [dragging, setDragging] = useState(false)
 
+  const [filterClassId, setFilterClassId] = useState<string>('')
   const [filterSubject, setFilterSubject] = useState<string>('')
   const [filterGrade, setFilterGrade] = useState<string>('')
+
+  if (initialClassId !== prevInitialClassId) {
+    setPrevInitialClassId(initialClassId)
+    if (initialClassId) {
+      setSelectedClassId(initialClassId)
+      setStepOverride(null)
+    }
+  }
 
   const optionsQuery = useQuery({
     queryKey: gradingKey('options'),
@@ -116,21 +141,72 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
     staleTime: 5 * 60 * 1000,
   })
 
+  const classesQuery = useQuery({
+    queryKey: rosterKey('classes'),
+    queryFn: rosterApi.listClasses,
+    staleTime: 60 * 1000,
+  })
+
+  const papersQuery = useQuery({
+    queryKey: paperKey('list'),
+    queryFn: paperApi.listPapers,
+    staleTime: 60 * 1000,
+  })
+
   const subjects = optionsQuery.data?.subjects ?? FALLBACK_SUBJECTS
   const grades = optionsQuery.data?.grades ?? FALLBACK_GRADES
   const taskTypes = optionsQuery.data?.task_types ?? FALLBACK_TASK_TYPES
   const profiles = optionsQuery.data?.profiles ?? {}
 
+  const classes = useMemo(() => classesQuery.data ?? [], [classesQuery.data])
+  const editableClasses = useMemo(
+    () => classes.filter((cls) => cls.can_edit !== false),
+    [classes]
+  )
+  const selectedClass = useMemo(
+    () => editableClasses.find((cls) => cls.id === selectedClassId) ?? null,
+    [editableClasses, selectedClassId]
+  )
+
+  const confirmedPapers = useMemo(
+    () =>
+      (papersQuery.data ?? []).filter(
+        (paper) => paper.confirmed_versions > 0 && paper.latest_confirmed
+      ),
+    [papersQuery.data]
+  )
+
+  const inheritedSubject: SubjectId | '' =
+    selectedClass?.subject &&
+    subjects.some((item) => item.id === selectedClass.subject)
+      ? (selectedClass.subject as SubjectId)
+      : ''
+  const inheritedGrade: GradeId | '' =
+    selectedClass?.grade &&
+    grades.some((item) => item.id === selectedClass.grade)
+      ? (selectedClass.grade as GradeId)
+      : ''
+
+  const effectiveSubject: SubjectId | '' = inheritedSubject || manualSubject
+  const effectiveGrade: GradeId | '' = inheritedGrade || manualGrade
   const effectiveTaskType: TaskTypeId =
-    subject === 'math' && taskType === 'essay' ? 'general' : taskType
+    effectiveSubject === 'math' && taskType === 'essay' ? 'general' : taskType
+
+  const needsSubjectPicker = !inheritedSubject
+  const needsGradePicker = !inheritedGrade
+  const showProfilePickers = needsSubjectPicker || needsGradePicker
 
   const profileKey =
-    subject && grade ? `${subject}:${grade}:${effectiveTaskType}` : ''
+    effectiveSubject && effectiveGrade
+      ? `${effectiveSubject}:${effectiveGrade}:${effectiveTaskType}`
+      : ''
   const activeProfile = profileKey ? profiles[profileKey] : undefined
 
   const defaultStep =
     activeProfile?.default_step_correction ??
-    (subject === 'math' && grade !== '' && !['g1', 'g2', 'g3'].includes(grade))
+    (effectiveSubject === 'math' &&
+      effectiveGrade !== '' &&
+      !['g1', 'g2', 'g3'].includes(effectiveGrade))
   const stepCorrection = stepOverride ?? defaultStep
 
   const gradeGroups = useMemo(() => {
@@ -144,26 +220,43 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
       .filter((group) => group.items.length > 0)
   }, [grades])
 
+  const effectiveFilterSubject =
+    filterClassId && filterClassId !== 'unassigned'
+      ? undefined
+      : filterSubject || undefined
+  const effectiveFilterGrade =
+    filterClassId && filterClassId !== 'unassigned'
+      ? undefined
+      : filterGrade || undefined
+
   const batches = useQuery({
-    queryKey: gradingKey('batches', filterSubject, filterGrade),
+    queryKey: gradingKey(
+      'batches',
+      filterClassId,
+      effectiveFilterSubject ?? '',
+      effectiveFilterGrade ?? ''
+    ),
     queryFn: () =>
       gradingApi.listBatches({
-        subject: filterSubject || undefined,
-        grade: filterGrade || undefined,
+        classId: filterClassId || undefined,
+        subject: effectiveFilterSubject,
+        grade: effectiveFilterGrade,
       }),
   })
 
   const create = useMutation({
     mutationFn: () => {
-      if (!subject || !grade) {
+      if (!effectiveSubject || !effectiveGrade) {
         throw new Error('请先选择学科和年级')
       }
       return gradingApi.createBatch({
         files,
         title,
-        subject,
-        grade,
+        subject: effectiveSubject,
+        grade: effectiveGrade,
         taskType: effectiveTaskType,
+        classId: selectedClass ? selectedClass.id : undefined,
+        paperVersionId: selectedPaperVersionId || undefined,
         stepCorrection:
           effectiveTaskType === 'general' ? stepCorrection : undefined,
         essayFullScore:
@@ -175,10 +268,11 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
       })
     },
     onSuccess: ({ id }) => {
-      if (subject && grade) {
+      if (effectiveSubject && effectiveGrade) {
         writeSavedPref(idKey, {
-          subject,
-          grade,
+          classId: selectedClass ? selectedClass.id : '',
+          subject: effectiveSubject,
+          grade: effectiveGrade,
           taskType: effectiveTaskType,
         })
       }
@@ -214,8 +308,18 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
       )
   }
 
+  const handleClassChange = (value: string) => {
+    const nextClassId = value === UNASSIGNED_CLASS ? '' : value
+    setSelectedClassId(nextClassId)
+    setStepOverride(null)
+    const nextClass = editableClasses.find((cls) => cls.id === nextClassId)
+    if (nextClass?.subject === 'math' && taskType === 'essay') {
+      setTaskType('general')
+    }
+  }
+
   const handleSubjectChange = (next: SubjectId) => {
-    setSubject(next)
+    setManualSubject(next)
     setStepOverride(null)
     if (next === 'math' && taskType === 'essay') {
       setTaskType('general')
@@ -223,7 +327,7 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
   }
 
   const handleGradeChange = (next: GradeId) => {
-    setGrade(next)
+    setManualGrade(next)
     setStepOverride(null)
   }
 
@@ -232,145 +336,211 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
     setStepOverride(null)
   }
 
-  const selectedSubjectLabel = subjects.find((s) => s.id === subject)?.label
-  const selectedGradeLabel = grades.find((g) => g.id === grade)?.label
-  const readyToSubmit = files.length > 0 && !!subject && !!grade
+  const subjectLabelOf = (id: string | null | undefined) =>
+    subjects.find((item) => item.id === id)?.label ?? ''
+  const gradeLabelOf = (id: string | null | undefined) =>
+    grades.find((item) => item.id === id)?.label ?? ''
+
+  const selectedSubjectLabel = subjectLabelOf(effectiveSubject)
+  const selectedGradeLabel = gradeLabelOf(effectiveGrade)
+  const readyToSubmit =
+    files.length > 0 && !!effectiveSubject && !!effectiveGrade
   // 语文一二年级看图写话只评等级，不打分
-  const levelsOnly = subject === 'chinese' && (grade === 'g1' || grade === 'g2')
+  const levelsOnly =
+    effectiveSubject === 'chinese' &&
+    (effectiveGrade === 'g1' || effectiveGrade === 'g2')
+
+  const classNaturalTagParts = selectedClass
+    ? [
+        selectedClass.name,
+        gradeLabelOf(inheritedGrade),
+        subjectLabelOf(inheritedSubject),
+      ].filter(Boolean)
+    : []
+
+  const activeCaptureClassId = selectedClass ? selectedClass.id : undefined
 
   return (
     <PageLayout
       title='作业批改'
       description={
         user?.role === 'school_admin'
-          ? '按学科与年级上传批改自己的作业，也可只读查看本校其他老师的作业。'
-          : '先选定小学/初中与语数英学科，AI 将匹配对应策略批改，随后在卷面上画笔复核。'
+          ? '按班级上传批改自己的作业，也可只读查看本校其他老师的作业。'
+          : '选定班级上传作业照片或 PDF，批完后在卷面上直接复核并跟踪实交与缺交。'
       }
     >
       <Card>
         <CardHeader>
           <CardTitle>新建批改</CardTitle>
           <CardDescription>
-            专注小学 1–6 年级与初中 7–9 年级（语文 / 数学 /
-            英语），按学科与年级自动启用针对性批改策略
+            选班级 → 传作业 → 开始批改，已建班级会自动带出年级与学科
           </CardDescription>
         </CardHeader>
         <CardContent className='space-y-5'>
-          <div className='grid gap-4 md:grid-cols-3'>
+          <div className='grid gap-4 md:grid-cols-2'>
             <div className='space-y-2'>
-              <Label>
-                学科 <span className='text-destructive'>*</span>
-              </Label>
-              <div
-                role='radiogroup'
-                aria-label='选择学科'
-                className='grid grid-cols-3 gap-2'
-              >
-                {subjects.map((item) => {
-                  const active = subject === item.id
-                  return (
-                    <Button
-                      key={item.id}
-                      type='button'
-                      size='sm'
-                      variant={active ? 'default' : 'outline'}
-                      aria-pressed={active}
-                      onClick={() => handleSubjectChange(item.id)}
-                    >
-                      {item.label}
-                    </Button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className='space-y-2'>
-              <Label htmlFor='batch-grade'>
-                年级 <span className='text-destructive'>*</span>
-              </Label>
+              <Label htmlFor='batch-class'>选择班级</Label>
               <Select
-                value={grade || undefined}
-                onValueChange={(v) => handleGradeChange(v as GradeId)}
+                value={selectedClass ? selectedClass.id : UNASSIGNED_CLASS}
+                onValueChange={handleClassChange}
               >
-                <SelectTrigger id='batch-grade' className='w-full'>
-                  <SelectValue placeholder='请选择小学或初中年级' />
+                <SelectTrigger id='batch-class' className='w-full'>
+                  <SelectValue placeholder='请选择班级' />
                 </SelectTrigger>
                 <SelectContent>
-                  {gradeGroups.map((group) => (
-                    <SelectGroup key={group.stage}>
-                      <SelectLabel>{group.label}</SelectLabel>
-                      {group.items.map((item) => (
-                        <SelectItem key={item.id} value={item.id}>
-                          {item.label}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))}
+                  <SelectItem value={UNASSIGNED_CLASS}>
+                    不归属班级（临时批改）
+                  </SelectItem>
+                  {editableClasses.map((cls) => {
+                    const meta = [
+                      gradeLabelOf(cls.grade),
+                      subjectLabelOf(cls.subject),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')
+                    return (
+                      <SelectItem key={cls.id} value={cls.id}>
+                        {cls.name}
+                        {meta ? `（${meta}）` : ''}
+                      </SelectItem>
+                    )
+                  })}
                 </SelectContent>
               </Select>
             </div>
 
             <div className='space-y-2'>
-              <Label>作业类型</Label>
-              <div
-                role='radiogroup'
-                aria-label='选择作业类型'
-                className='grid grid-cols-2 gap-2'
+              <Label htmlFor='batch-paper'>套用答案模板（可选）</Label>
+              <Select
+                value={selectedPaperVersionId || NO_PAPER_VALUE}
+                onValueChange={(v) =>
+                  setSelectedPaperVersionId(v === NO_PAPER_VALUE ? '' : v)
+                }
               >
-                {taskTypes.map((item) => {
-                  const supported = !subject || item.subjects.includes(subject)
-                  const active = effectiveTaskType === item.id
-                  return (
-                    <Button
-                      key={item.id}
-                      type='button'
-                      size='sm'
-                      variant={active ? 'default' : 'outline'}
-                      disabled={!supported}
-                      aria-pressed={active}
-                      onClick={() => handleTaskTypeChange(item.id)}
-                    >
-                      {item.label}
-                    </Button>
-                  )
-                })}
-              </div>
+                <SelectTrigger id='batch-paper' className='w-full'>
+                  <SelectValue placeholder='不套用（AI 直接判题）' />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_PAPER_VALUE}>
+                    不套用（AI 直接判题）
+                  </SelectItem>
+                  {confirmedPapers.map((paper) => {
+                    const version = paper.latest_confirmed!
+                    return (
+                      <SelectItem
+                        key={version.paper_version_id}
+                        value={version.paper_version_id}
+                      >
+                        {paper.name}
+                        {paper.edition ? ` · ${paper.edition}` : ''}（v
+                        {version.version_no}）
+                      </SelectItem>
+                    )
+                  })}
+                </SelectContent>
+              </Select>
             </div>
           </div>
 
-          {activeProfile ? (
-            <div className='rounded-lg border bg-muted/40 px-4 py-3 text-sm'>
-              <div className='flex flex-wrap items-center gap-2 font-medium'>
-                <span>
-                  当前策略：{activeProfile.grade_label} ·{' '}
-                  {activeProfile.subject_label}
-                  {activeProfile.task_type === 'essay' ? ' · 作文批改' : ''}
-                </span>
-                <Badge variant='secondary'>
-                  {activeProfile.engine === 'essay_mark'
-                    ? '作文批改引擎'
-                    : '试题批改引擎'}
-                </Badge>
-                {activeProfile.engine === 'question_mark' && stepCorrection && (
-                  <Badge variant='outline'>步骤批改</Badge>
+          {!classesQuery.isLoading && editableClasses.length === 0 && (
+            <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed bg-muted/20 px-4 py-2.5 text-sm text-muted-foreground'>
+              <span className='flex items-center gap-2'>
+                <Users className='size-4 shrink-0' />
+                还没有建立班级？建班后每次批改可自动带出年级和学科，还能统计缺交。
+              </span>
+              <Button variant='link' size='sm' className='h-auto p-0' asChild>
+                <Link to='/classes'>去班级管理建班</Link>
+              </Button>
+            </div>
+          )}
+
+          {selectedClass && !showProfilePickers && (
+            <div className='flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3.5 py-2.5 text-sm'>
+              <GraduationCap className='size-4 shrink-0 text-primary' />
+              <span className='font-medium'>
+                {classNaturalTagParts.join(' · ')}
+              </span>
+              {typeof selectedClass.student_count === 'number' &&
+                selectedClass.student_count > 0 && (
+                  <span className='text-xs text-muted-foreground'>
+                    共 {selectedClass.student_count} 人
+                  </span>
                 )}
-                {activeProfile.enable_deep_think && (
-                  <Badge variant='outline'>深度思考</Badge>
+            </div>
+          )}
+
+          {showProfilePickers && (
+            <div className='space-y-3 rounded-lg border bg-muted/20 p-4'>
+              {selectedClass && (
+                <div className='flex flex-wrap items-center gap-2 text-sm'>
+                  <GraduationCap className='size-4 shrink-0 text-primary' />
+                  <span className='font-medium'>
+                    {classNaturalTagParts.join(' · ')}
+                  </span>
+                  <span className='text-xs text-muted-foreground'>
+                    该班级尚未补全学科或年级，请补充本次批改信息
+                  </span>
+                </div>
+              )}
+
+              <div className='grid gap-4 md:grid-cols-2'>
+                {needsSubjectPicker && (
+                  <div className='space-y-2'>
+                    <Label>
+                      学科 <span className='text-destructive'>*</span>
+                    </Label>
+                    <div
+                      role='radiogroup'
+                      aria-label='选择学科'
+                      className='grid grid-cols-3 gap-2'
+                    >
+                      {subjects.map((item) => {
+                        const active = effectiveSubject === item.id
+                        return (
+                          <Button
+                            key={item.id}
+                            type='button'
+                            size='sm'
+                            variant={active ? 'default' : 'outline'}
+                            aria-pressed={active}
+                            onClick={() => handleSubjectChange(item.id)}
+                          >
+                            {item.label}
+                          </Button>
+                        )
+                      })}
+                    </div>
+                  </div>
                 )}
-                {activeProfile.use_coord_assist && (
-                  <Badge variant='outline'>坐标精调</Badge>
+
+                {needsGradePicker && (
+                  <div className='space-y-2'>
+                    <Label htmlFor='batch-grade'>
+                      年级 <span className='text-destructive'>*</span>
+                    </Label>
+                    <Select
+                      value={effectiveGrade}
+                      onValueChange={(v) => handleGradeChange(v as GradeId)}
+                    >
+                      <SelectTrigger id='batch-grade' className='w-full'>
+                        <SelectValue placeholder='请选择小学或初中年级' />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {gradeGroups.map((group) => (
+                          <SelectGroup key={group.stage}>
+                            <SelectLabel>{group.label}</SelectLabel>
+                            {group.items.map((item) => (
+                              <SelectItem key={item.id} value={item.id}>
+                                {item.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                 )}
               </div>
-              <p className='mt-1 text-xs leading-relaxed text-muted-foreground'>
-                {activeProfile.summary}
-              </p>
-            </div>
-          ) : (
-            <div className='flex items-center gap-2 rounded-lg border border-dashed px-4 py-3 text-xs text-muted-foreground'>
-              <ShieldAlert className='size-4 shrink-0 text-amber-600' />
-              <span>
-                请先选择学科与年级，系统将按对应学段课标自动匹配云端接口参数与本地复核规则。
-              </span>
             </div>
           )}
 
@@ -396,8 +566,7 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
               PDF）
             </span>
             <span className='text-xs'>
-              每张图片单独批改并按文件名排序，PDF 自动拆成单页；云端限频，约 6
-              秒提交一张
+              每张图片按文件名排序单独批改，PDF 会自动拆成单页
             </span>
             <input
               type='file'
@@ -413,7 +582,14 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
 
           <div className='flex flex-wrap items-center gap-2 text-sm text-muted-foreground'>
             <Button variant='outline' size='sm' asChild>
-              <Link to='/grading/capture'>
+              <Link
+                to='/grading/capture'
+                search={
+                  activeCaptureClassId
+                    ? { classId: activeCaptureClassId }
+                    : undefined
+                }
+              >
                 <Camera /> 手机拍照上传
               </Link>
             </Button>
@@ -473,52 +649,157 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
             </div>
           )}
 
+          <div>
+            <div className='flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2'>
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                aria-expanded={advancedOpen}
+                onClick={() => setAdvancedOpen((prev) => !prev)}
+                className='h-auto gap-1.5 px-1 py-0.5 text-sm font-medium'
+              >
+                <SlidersHorizontal className='size-4 text-muted-foreground' />
+                <span>高级批改设置</span>
+                <ChevronDown
+                  className={cn(
+                    'size-4 text-muted-foreground transition-transform',
+                    advancedOpen && 'rotate-180'
+                  )}
+                />
+              </Button>
+              <div className='flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground'>
+                <span>
+                  {effectiveTaskType === 'essay'
+                    ? '作文批改'
+                    : '常规作业 / 试卷'}
+                </span>
+                {effectiveTaskType === 'general' && (
+                  <>
+                    <span>·</span>
+                    <span>步骤批改{stepCorrection ? '已开启' : '已关闭'}</span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {advancedOpen && (
+              <div className='mt-3 space-y-4 rounded-lg border bg-muted/20 p-4'>
+                <div className='grid gap-4 md:grid-cols-2'>
+                  <div className='space-y-2'>
+                    <Label>作业类型</Label>
+                    <div
+                      role='radiogroup'
+                      aria-label='选择作业类型'
+                      className='grid grid-cols-2 gap-2'
+                    >
+                      {taskTypes.map((item) => {
+                        const supported =
+                          !effectiveSubject ||
+                          item.subjects.includes(effectiveSubject)
+                        const active = effectiveTaskType === item.id
+                        return (
+                          <Button
+                            key={item.id}
+                            type='button'
+                            size='sm'
+                            variant={active ? 'default' : 'outline'}
+                            disabled={!supported}
+                            aria-pressed={active}
+                            onClick={() => handleTaskTypeChange(item.id)}
+                          >
+                            {item.label}
+                          </Button>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  {effectiveTaskType === 'essay' ? (
+                    <div className='space-y-2'>
+                      <Label htmlFor='essay-full-score'>作文满分</Label>
+                      <Input
+                        id='essay-full-score'
+                        type='number'
+                        min={1}
+                        max={150}
+                        placeholder={
+                          levelsOnly ? '写话只评等级' : '留空按年级默认'
+                        }
+                        disabled={levelsOnly}
+                        value={essayFullScore}
+                        onChange={(e) => setEssayFullScore(e.target.value)}
+                      />
+                    </div>
+                  ) : (
+                    <div className='flex items-center gap-2 self-end pb-1.5'>
+                      <Switch
+                        id='step'
+                        checked={stepCorrection}
+                        onCheckedChange={setStepOverride}
+                      />
+                      <Label htmlFor='step'>
+                        步骤批改
+                        <span className='ms-1 text-xs font-normal text-muted-foreground'>
+                          （默认按年级{defaultStep ? '开启' : '关闭'}
+                          ，可手动调整）
+                        </span>
+                      </Label>
+                    </div>
+                  )}
+                </div>
+
+                {activeProfile && (
+                  <div className='rounded-md border bg-background/70 px-3.5 py-2.5 text-xs'>
+                    <div className='flex flex-wrap items-center gap-1.5 font-medium'>
+                      <span>
+                        批改策略：{activeProfile.grade_label} ·{' '}
+                        {activeProfile.subject_label}
+                        {activeProfile.task_type === 'essay'
+                          ? ' · 作文批改'
+                          : ''}
+                      </span>
+                      <Badge variant='secondary'>
+                        {activeProfile.engine === 'essay_mark'
+                          ? '作文批改引擎'
+                          : '试题批改引擎'}
+                      </Badge>
+                      {activeProfile.engine === 'question_mark' &&
+                        stepCorrection && (
+                          <Badge variant='outline'>步骤批改</Badge>
+                        )}
+                      {activeProfile.enable_deep_think && (
+                        <Badge variant='outline'>深度思考</Badge>
+                      )}
+                      {activeProfile.use_coord_assist && (
+                        <Badge variant='outline'>坐标精调</Badge>
+                      )}
+                    </div>
+                    <p className='mt-1 leading-relaxed text-muted-foreground'>
+                      {activeProfile.summary}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className='flex flex-wrap items-end gap-4'>
             <div className='w-72 space-y-2'>
               <Label htmlFor='batch-title'>作业名称</Label>
               <Input
                 id='batch-title'
                 placeholder={
-                  selectedGradeLabel && selectedSubjectLabel
-                    ? `例如：${selectedGradeLabel}${selectedSubjectLabel} 课时作业`
-                    : '例如：第 3 单元课时作业'
+                  selectedClass
+                    ? `例如：${selectedClass.name} 课时作业`
+                    : selectedGradeLabel && selectedSubjectLabel
+                      ? `例如：${selectedGradeLabel}${selectedSubjectLabel} 课时作业`
+                      : '例如：第 3 单元课时作业'
                 }
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
             </div>
-
-            {effectiveTaskType === 'essay' && (
-              <div className='w-44 space-y-2'>
-                <Label htmlFor='essay-full-score'>作文满分</Label>
-                <Input
-                  id='essay-full-score'
-                  type='number'
-                  min={1}
-                  max={150}
-                  placeholder={levelsOnly ? '写话只评等级' : '留空按年级默认'}
-                  disabled={levelsOnly}
-                  value={essayFullScore}
-                  onChange={(e) => setEssayFullScore(e.target.value)}
-                />
-              </div>
-            )}
-
-            {effectiveTaskType === 'general' && (
-              <div className='flex items-center gap-2 pb-2'>
-                <Switch
-                  id='step'
-                  checked={stepCorrection}
-                  onCheckedChange={setStepOverride}
-                />
-                <Label htmlFor='step'>
-                  步骤批改
-                  <span className='ms-1 text-xs font-normal text-muted-foreground'>
-                    （已按年级默认{defaultStep ? '开启' : '关闭'}，可手动调整）
-                  </span>
-                </Label>
-              </div>
-            )}
 
             <Button
               className='ms-auto'
@@ -530,11 +811,15 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
               ) : (
                 <Sparkles />
               )}
-              {!subject || !grade
+              {!effectiveSubject || !effectiveGrade
                 ? '请先选择学科与年级'
-                : `开始批改 · ${selectedGradeLabel}${selectedSubjectLabel}${
-                    files.length > 0 ? `（${files.length} 张）` : ''
-                  }`}
+                : selectedClass
+                  ? `开始批改 · ${selectedClass.name}${
+                      files.length > 0 ? `（${files.length} 张）` : ''
+                    }`
+                  : `开始批改 · ${selectedGradeLabel}${selectedSubjectLabel}${
+                      files.length > 0 ? `（${files.length} 张）` : ''
+                    }`}
             </Button>
           </div>
         </CardContent>
@@ -544,46 +829,85 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
         <h2 className='text-lg font-semibold'>
           {user?.role === 'school_admin' ? '本校历史批改' : '历史批改'}
         </h2>
-        <div className='flex flex-wrap items-center gap-2'>
-          <Select
-            value={filterSubject || ALL_VALUE}
-            onValueChange={(v) => setFilterSubject(v === ALL_VALUE ? '' : v)}
-          >
-            <SelectTrigger aria-label='按学科筛选' className='h-8 w-32'>
-              <SelectValue placeholder='全部学科' />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL_VALUE}>全部学科</SelectItem>
-              {subjects.map((item) => (
-                <SelectItem key={item.id} value={item.id}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        {(!filterClassId || filterClassId === 'unassigned') && (
+          <div className='flex flex-wrap items-center gap-2'>
+            <Select
+              value={filterSubject || ALL_VALUE}
+              onValueChange={(v) => setFilterSubject(v === ALL_VALUE ? '' : v)}
+            >
+              <SelectTrigger aria-label='按学科筛选' className='h-8 w-32'>
+                <SelectValue placeholder='全部学科' />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_VALUE}>全部学科</SelectItem>
+                {subjects.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-          <Select
-            value={filterGrade || ALL_VALUE}
-            onValueChange={(v) => setFilterGrade(v === ALL_VALUE ? '' : v)}
-          >
-            <SelectTrigger aria-label='按年级筛选' className='h-8 w-36'>
-              <SelectValue placeholder='全部年级' />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL_VALUE}>全部年级</SelectItem>
-              {gradeGroups.map((group) => (
-                <SelectGroup key={group.stage}>
-                  <SelectLabel>{group.label}</SelectLabel>
-                  {group.items.map((item) => (
-                    <SelectItem key={item.id} value={item.id}>
-                      {item.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+            <Select
+              value={filterGrade || ALL_VALUE}
+              onValueChange={(v) => setFilterGrade(v === ALL_VALUE ? '' : v)}
+            >
+              <SelectTrigger aria-label='按年级筛选' className='h-8 w-36'>
+                <SelectValue placeholder='全部年级' />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_VALUE}>全部年级</SelectItem>
+                {gradeGroups.map((group) => (
+                  <SelectGroup key={group.stage}>
+                    <SelectLabel>{group.label}</SelectLabel>
+                    {group.items.map((item) => (
+                      <SelectItem key={item.id} value={item.id}>
+                        {item.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
+
+      <div
+        role='tablist'
+        aria-label='按班级筛选历史批改'
+        className='mb-4 inline-flex flex-wrap items-center gap-1 rounded-lg bg-muted p-1 text-muted-foreground'
+      >
+        {[
+          { value: '', label: '全部作业' },
+          ...classes.map((cls) => ({ value: cls.id, label: cls.name })),
+          { value: 'unassigned', label: '未归班' },
+        ].map((tab) => {
+          const active = filterClassId === tab.value
+          return (
+            <button
+              key={tab.value || ALL_VALUE}
+              type='button'
+              role='tab'
+              aria-selected={active}
+              onClick={() => {
+                setFilterClassId(tab.value)
+                if (tab.value && tab.value !== 'unassigned') {
+                  setFilterSubject('')
+                  setFilterGrade('')
+                }
+              }}
+              className={cn(
+                'inline-flex items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium whitespace-nowrap transition-[color,box-shadow]',
+                active
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'hover:text-foreground'
+              )}
+            >
+              {tab.label}
+            </button>
+          )
+        })}
       </div>
 
       {batches.error && (
@@ -594,19 +918,54 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
 
       {!batches.isLoading && !batches.error && batches.data?.length === 0 && (
         <p className='rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground'>
-          {filterSubject || filterGrade
-            ? '当前学科或年级筛选下暂无历史批改记录。'
-            : '还没有批改记录，选择学科与年级并上传作业照片即可开始。'}
+          {filterClassId === 'unassigned'
+            ? '暂无未归班的历史批改记录。'
+            : filterClassId
+              ? '当前班级暂无历史批改记录。'
+              : filterSubject || filterGrade
+                ? '当前学科或年级筛选下暂无历史批改记录。'
+                : '还没有批改记录，选择班级并上传作业照片即可开始。'}
         </p>
       )}
 
       <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-3'>
         {batches.data?.map((b) => {
           const profileLabel = batchProfileLabel(b)
+          const hasRosterStats =
+            Boolean(b.class_id) &&
+            b.missing_count !== null &&
+            b.missing_count !== undefined
+          const submittedCount = b.submitted_count ?? 0
+          const missingCount = b.missing_count ?? 0
+          const expectedCount = submittedCount + missingCount
+          const unreviewedCount = b.unreviewed_count ?? 0
+
           return (
             <Link key={b.id} to='/grading/$batchId' params={{ batchId: b.id }}>
-              <Card className='gap-2 py-4 transition-colors hover:bg-accent/40'>
-                <CardHeader className='px-4'>
+              <Card className='h-full gap-3 py-4 transition-colors hover:bg-accent/40'>
+                <CardHeader className='gap-1.5 px-4'>
+                  <div className='flex flex-wrap items-center gap-1.5'>
+                    {b.class_name ? (
+                      <Badge variant='default'>{b.class_name}</Badge>
+                    ) : (
+                      <Badge
+                        variant='outline'
+                        className='text-muted-foreground'
+                      >
+                        未归班
+                      </Badge>
+                    )}
+                    {profileLabel && (
+                      <Badge variant='secondary'>{profileLabel}</Badge>
+                    )}
+                    {user?.role === 'school_admin' && (
+                      <Badge variant='outline'>
+                        {canEditBatch(b)
+                          ? '我的作业'
+                          : `${b.owner_name || '本校老师'}的作业 · 只读`}
+                      </Badge>
+                    )}
+                  </div>
                   <CardTitle className='truncate text-base'>
                     {b.title}
                   </CardTitle>
@@ -614,27 +973,51 @@ export function Grading({ initialClassId }: { initialClassId?: string } = {}) {
                     {new Date(b.created_at).toLocaleString('zh-CN')}
                   </CardDescription>
                 </CardHeader>
-                <CardContent className='flex flex-wrap gap-2 px-4 text-xs'>
-                  {profileLabel ? (
-                    <Badge variant='default'>{profileLabel}</Badge>
+                <CardContent className='flex flex-wrap items-center gap-1.5 px-4 text-xs'>
+                  {hasRosterStats && expectedCount > 0 ? (
+                    <>
+                      <Badge variant='outline'>
+                        实交 {submittedCount}/{expectedCount}
+                      </Badge>
+                      {missingCount > 0 && (
+                        <Badge
+                          variant='outline'
+                          className='border-amber-500/40 bg-amber-500/15 font-medium text-amber-800 dark:text-amber-300'
+                        >
+                          缺交 {missingCount}
+                        </Badge>
+                      )}
+                    </>
                   ) : (
-                    <Badge variant='outline'>未分类历史批次</Badge>
+                    <Badge variant='secondary'>{b.total} 张</Badge>
                   )}
-                  {user?.role === 'school_admin' && (
-                    <Badge variant='outline'>
-                      {canEditBatch(b)
-                        ? '我的作业'
-                        : `${b.owner_name || '本校老师'}的作业 · 只读`}
+
+                  {unreviewedCount > 0 && (
+                    <Badge
+                      variant='outline'
+                      className='border-blue-500/40 bg-blue-500/15 font-medium text-blue-800 dark:text-blue-300'
+                    >
+                      待复核 {unreviewedCount}
                     </Badge>
                   )}
-                  <Badge variant='secondary'>{b.total} 张</Badge>
-                  {b.done > 0 && (
-                    <Badge variant='outline'>已批改 {b.done}</Badge>
-                  )}
+
                   {b.pending > 0 && <Badge>进行中 {b.pending}</Badge>}
                   {b.failed > 0 && (
                     <Badge variant='destructive'>失败 {b.failed}</Badge>
                   )}
+
+                  {b.done > 0 &&
+                    unreviewedCount === 0 &&
+                    b.pending === 0 &&
+                    b.failed === 0 && (
+                      <Badge
+                        variant='outline'
+                        className='text-muted-foreground'
+                      >
+                        已复核
+                      </Badge>
+                    )}
+
                   {b.mode === 'imported' && (
                     <Badge variant='outline'>导入样例</Badge>
                   )}

@@ -34,7 +34,7 @@ const show = async (pages: PageInfo[]) => {
       <JointGradingDialog batchId='b1' pages={pages} />
     </QueryClientProvider>
   )
-  await userEvent.click(screen.getByRole('button', { name: '联合批改' }))
+  await userEvent.click(screen.getByRole('button', { name: '跨页合并批改' }))
   return screen
 }
 
@@ -55,7 +55,7 @@ describe('JointGradingDialog', () => {
     })
   })
 
-  it('submits 2–6 ungraded pages as one joint task in page order', async () => {
+  it('submits 2–6 ungraded pages together in page order using teacher-friendly wording', async () => {
     const joint = vi.spyOn(gradingApi, 'gradeJointly').mockResolvedValue({
       group: 'g1',
       page_ids: ['p1', 'p2'],
@@ -67,6 +67,12 @@ describe('JointGradingDialog', () => {
       page('p2', 2, 'failed'),
       page('p3', 3, 'polling'),
     ])
+    // 标题与描述不使用“联合任务”等工程师黑话
+    await expect
+      .element(screen.getByRole('heading', { name: '跨页合并批改' }))
+      .toBeInTheDocument()
+    await expect.element(screen.getByText(/联合任务/)).not.toBeInTheDocument()
+
     // 已批改与进行中的页面不在候选里
     await expect
       .element(screen.getByRole('checkbox', { name: '第 2 页 p1.png' }))
@@ -78,7 +84,7 @@ describe('JointGradingDialog', () => {
       screen.getByRole('checkbox', { name: '第 1 页 p0.png' })
     ).not.toBeInTheDocument()
 
-    const submit = screen.getByRole('button', { name: /联合批改/ }).last()
+    const submit = screen.getByRole('button', { name: '合并批改 0 页' })
     await expect.element(submit).toBeDisabled()
     await userEvent.click(
       screen.getByRole('checkbox', { name: '第 3 页 p2.png' })
@@ -86,12 +92,12 @@ describe('JointGradingDialog', () => {
     await userEvent.click(
       screen.getByRole('checkbox', { name: '第 2 页 p1.png' })
     )
-    await userEvent.click(screen.getByRole('button', { name: '联合批改 2 页' }))
+    await userEvent.click(screen.getByRole('button', { name: '合并批改 2 页' }))
     await vi.waitFor(() =>
       expect(joint).toHaveBeenCalledWith('b1', ['p2', 'p1'])
     )
     await expect
-      .element(screen.getByText(/已把 2 页合成一个任务提交/))
+      .element(screen.getByText(/已把 2 页合在一起提交/))
       .toBeInTheDocument()
   })
 
@@ -101,13 +107,13 @@ describe('JointGradingDialog', () => {
       .element(screen.getByText(/没有足够的待批改页面/))
       .toBeInTheDocument()
     await expect
-      .element(screen.getByRole('button', { name: '联合批改 0 页' }))
+      .element(screen.getByRole('button', { name: '合并批改 0 页' }))
       .toBeDisabled()
   })
 
   it('surfaces the server error', async () => {
     vi.spyOn(gradingApi, 'gradeJointly').mockRejectedValue(
-      new Error('批次正在执行，请等待完成后再联合批改')
+      new Error('批次正在执行，请等待完成后再试')
     )
     const screen = await show([
       page('p1', 0, 'pending'),
@@ -119,9 +125,9 @@ describe('JointGradingDialog', () => {
     await userEvent.click(
       screen.getByRole('checkbox', { name: '第 2 页 p2.png' })
     )
-    await userEvent.click(screen.getByRole('button', { name: '联合批改 2 页' }))
+    await userEvent.click(screen.getByRole('button', { name: '合并批改 2 页' }))
     await expect
-      .element(screen.getByText('批次正在执行，请等待完成后再联合批改'))
+      .element(screen.getByText('批次正在执行，请等待完成后再试'))
       .toBeInTheDocument()
   })
 })

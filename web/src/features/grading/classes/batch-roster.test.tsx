@@ -30,12 +30,16 @@ const rosterClass: RosterClass = {
   can_edit: true,
 }
 
-const student = (id: string, name: string) => ({
+const student = (
+  id: string,
+  name: string,
+  extra?: { student_no?: string; alias?: string }
+) => ({
   id,
   class_id: 'c1',
   name,
-  student_no: '',
-  alias: '',
+  student_no: extra?.student_no ?? '',
+  alias: extra?.alias ?? '',
   seat: '',
   active: true,
   position: 0,
@@ -48,11 +52,14 @@ const progress: CollectionProgress = {
   class: rosterClass,
   students: [
     {
-      ...student('s1', '张三'),
+      ...student('s1', '张三', { student_no: '01' }),
       pages: [{ id: 'p1', name: '张三.png', position: 0, status: 'done' }],
     },
-    { ...student('s2', '李四'), pages: [] },
-    { ...student('s3', '王五'), pages: [] },
+    { ...student('s2', '李四', { student_no: '02' }), pages: [] },
+    {
+      ...student('s3', '王五', { student_no: '03', alias: '小王' }),
+      pages: [],
+    },
   ],
   submitted: [],
   missing: [],
@@ -72,7 +79,7 @@ const showRoster = async () => {
       <BatchRoster batchId='b1' batchTitle='口算练习' />
     </QueryClientProvider>
   )
-  await userEvent.click(screen.getByRole('button', { name: '名单与进度' }))
+  await userEvent.click(screen.getByRole('button', { name: '名单与收齐' }))
   return screen
 }
 
@@ -143,19 +150,74 @@ describe('BatchRoster', () => {
     )
   })
 
-  it('binds a page to a student from the table', async () => {
+  it('previews page thumbnails inside the dialog without opening a new tab', async () => {
+    vi.spyOn(rosterApi, 'batchRoster').mockResolvedValue(progress)
+    const screen = await showRoster()
+
+    await userEvent.click(screen.getByRole('button', { name: '预览 张三.png' }))
+    const preview = screen.getByRole('region', { name: '作业大图预览' })
+    await expect.element(preview).toBeInTheDocument()
+    await expect
+      .element(screen.getByAltText('张三.png 大图预览'))
+      .toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '下一页' }))
+    await expect
+      .element(screen.getByAltText('未知.jpg 大图预览'))
+      .toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '关闭预览' }))
+    await expect.element(preview).not.toBeInTheDocument()
+  })
+
+  it('searches students by name/student_no/alias, shows bound counts and binds a page', async () => {
     vi.spyOn(rosterApi, 'setBatchClass')
     vi.spyOn(rosterApi, 'batchRoster').mockResolvedValue(progress)
     const bind = vi
       .spyOn(rosterApi, 'setPageStudent')
-      .mockResolvedValue({ page_id: 'p2', student_id: 's2' })
+      .mockResolvedValue({ page_id: 'p2', student_id: 's3' })
     const screen = await showRoster()
 
     await userEvent.click(
       screen.getByRole('combobox', { name: '未知.jpg 的学生' })
     )
-    await userEvent.click(screen.getByRole('option', { name: '李四' }))
-    await vi.waitFor(() => expect(bind).toHaveBeenCalledWith('p2', 's2'))
+    // 显示已绑页数
+    await expect
+      .element(screen.getByText('张三 · 01（已绑 1 页）'))
+      .toBeInTheDocument()
+
+    // 按化名搜索过滤
+    await userEvent.fill(
+      screen.getByPlaceholder('搜索姓名、学号、化名…'),
+      '小王'
+    )
+    await expect.element(screen.getByText('王五 · 03')).toBeInTheDocument()
+    await expect
+      .element(screen.getByText('张三 · 01（已绑 1 页）'))
+      .not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('option', { name: /王五 · 03/ }))
+    await vi.waitFor(() => expect(bind).toHaveBeenCalledWith('p2', 's3'))
+  })
+
+  it('copies the missing student list with one click and shows a toast', async () => {
+    vi.spyOn(rosterApi, 'batchRoster').mockResolvedValue(progress)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    const screen = await showRoster()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: /一键复制缺交名单/ })
+    )
+    await vi.waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        '《口算练习》缺交（2人）：李四、王五'
+      )
+    )
+    await expect.element(screen.getByText('已复制缺交名单')).toBeInTheDocument()
   })
 
   it('reports a failed binding as a toast', async () => {
@@ -168,7 +230,7 @@ describe('BatchRoster', () => {
     await userEvent.click(
       screen.getByRole('combobox', { name: '张三.png 的学生' })
     )
-    await userEvent.click(screen.getByRole('option', { name: '王五' }))
+    await userEvent.click(screen.getByRole('option', { name: /王五 · 03/ }))
     await expect.element(screen.getByText('学生不存在')).toBeInTheDocument()
   })
 })

@@ -1,17 +1,30 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  ChevronDown,
   Download,
   FileDown,
+  FileText,
+  FolderArchive,
   Loader2,
   MessageSquareText,
   Printer,
+  Send,
+  Users,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ConfigDrawer } from '@/components/config-drawer'
 import { Header } from '@/components/layout/header'
@@ -27,20 +40,13 @@ import {
 } from './api'
 import { DraftDialog } from './drafts'
 import { RichText } from './editor/rich-text'
+import { byStudentZipUrl, downloadUrl } from './roster-api'
 import { useFocusMode } from './use-focus-mode'
+
+const WRONG_STUDENTS_PREVIEW_LIMIT = 10
 
 const percent = (value: number | null) =>
   value === null ? '—' : `${(value * 100).toFixed(1)}%`
-
-// 服务端已鉴权的 GET 下载：同源 Cookie 随链接发送
-const download = (url: string) => {
-  const link = document.createElement('a')
-  link.href = url
-  link.download = ''
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-}
 
 export function BatchReport({ batchId }: { batchId: string }) {
   useFocusMode()
@@ -76,43 +82,59 @@ export function BatchReport({ batchId }: { batchId: string }) {
           </Badge>
         )}
         <div className='ms-auto flex flex-wrap items-center gap-2 print:hidden'>
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() =>
-              download(gradingApi.reportDownloadUrl(batchId, 'html'))
-            }
-          >
-            <FileDown /> 讲评清单 HTML
-          </Button>
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() =>
-              download(gradingApi.reportDownloadUrl(batchId, 'markdown'))
-            }
-          >
-            <FileDown /> Markdown
-          </Button>
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() => download(gradingApi.exportZipUrl(batchId))}
-          >
-            <Download /> 整批留痕图 ZIP
-          </Button>
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() => download(gradingApi.exportPdfUrl(batchId))}
-          >
-            <Printer /> 整班打印 PDF
-          </Button>
-          <Button size='sm' variant='outline' onClick={() => window.print()}>
-            <Printer /> 打印本页
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size='sm'>
+                <Send /> 发回学生{' '}
+                <ChevronDown className='size-3.5 opacity-80' />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end' className='w-64'>
+              {data?.batch.class_id && (
+                <>
+                  <DropdownMenuItem
+                    onSelect={() => downloadUrl(byStudentZipUrl(batchId))}
+                  >
+                    <FolderArchive />
+                    <div className='flex flex-col'>
+                      <span className='font-medium'>
+                        按学生打包批注图（推荐）
+                      </span>
+                      <span className='text-xs text-muted-foreground'>
+                        按学生姓名分文件夹，方便单独发回
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem
+                onSelect={() => downloadUrl(gradingApi.exportPdfUrl(batchId))}
+              >
+                <Printer />
+                <div className='flex flex-col'>
+                  <span>整班合并打印 PDF</span>
+                  <span className='text-xs text-muted-foreground'>
+                    合并为一份 PDF，适合统一打印发放
+                  </span>
+                </div>
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => downloadUrl(gradingApi.exportZipUrl(batchId))}
+              >
+                <Download />
+                <div className='flex flex-col'>
+                  <span>整批原图留痕包</span>
+                  <span className='text-xs text-muted-foreground'>
+                    按上传页序打包全部批注留痕图
+                  </span>
+                </div>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           {data && (
-            <>
+            <div className='flex items-center gap-1.5'>
               <DraftDialog
                 kind='lessonPlan'
                 batchId={batchId}
@@ -131,8 +153,38 @@ export function BatchReport({ batchId }: { batchId: string }) {
                   </Button>
                 }
               />
-            </>
+            </div>
           )}
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size='sm' variant='outline'>
+                <Printer /> 打印 / 导出讲评单{' '}
+                <ChevronDown className='size-3.5 opacity-70' />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end' className='w-52'>
+              <DropdownMenuItem onSelect={() => window.print()}>
+                <Printer /> 打印讲评单
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() =>
+                  downloadUrl(gradingApi.reportDownloadUrl(batchId, 'html'))
+                }
+              >
+                <FileDown /> 离线网页版（HTML）
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() =>
+                  downloadUrl(gradingApi.reportDownloadUrl(batchId, 'markdown'))
+                }
+              >
+                <FileText /> 文本版（Markdown）
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
           <ThemeSwitch />
           <ConfigDrawer />
           <ProfileDropdown />
@@ -268,8 +320,18 @@ function ChecklistRow({
   batchId: string
   item: ChecklistItem
 }) {
+  const [showAllStudents, setShowAllStudents] = useState(false)
+  const wrongStudents = item.wrong_students ?? []
+  const hiddenCount = Math.max(
+    0,
+    wrongStudents.length - WRONG_STUDENTS_PREVIEW_LIMIT
+  )
+  const visibleStudents = showAllStudents
+    ? wrongStudents
+    : wrongStudents.slice(0, WRONG_STUDENTS_PREVIEW_LIMIT)
+
   return (
-    <li className='space-y-2 rounded-lg border p-4'>
+    <li className='space-y-3 rounded-lg border p-4'>
       <div className='flex flex-wrap items-start gap-2'>
         <span className='rounded bg-primary px-2 py-0.5 text-xs font-semibold text-primary-foreground tabular-nums'>
           {item.rank}
@@ -278,11 +340,11 @@ function ChecklistRow({
           to='/grading/$batchId'
           params={{ batchId }}
           search={{ page: item.page_id }}
+          title={item.image_name ? `原图：${item.image_name}` : undefined}
           className='font-medium hover:underline'
         >
           {item.reference}
         </Link>
-        <span className='text-xs text-muted-foreground'>{item.image_name}</span>
         <span className='ms-auto text-xs tabular-nums'>
           错误 <b className='text-red-700 dark:text-red-400'>{item.wrong}</b> /{' '}
           {item.total} 份作答
@@ -306,33 +368,82 @@ function ChecklistRow({
             <RichText text={item.right_answer} />
           </span>
         )}
+        {item.image_name && (
+          <span className='ms-auto text-[11px] text-muted-foreground/55 print:hidden'>
+            {item.image_name}
+          </span>
+        )}
       </div>
+      {wrongStudents.length > 0 && (
+        <div className='rounded-md border border-red-200/70 bg-red-50/50 px-3 py-2 dark:border-red-900/50 dark:bg-red-950/20'>
+          <div className='mb-1.5 flex items-center gap-1.5 text-xs font-medium text-red-700 dark:text-red-400'>
+            <Users className='size-3.5' />
+            <span>错题学生（{wrongStudents.length} 人）</span>
+          </div>
+          <div className='flex flex-wrap items-center gap-1.5'>
+            {visibleStudents.map((student) => (
+              <Badge
+                key={`${student.student_id}-${student.page_id}`}
+                variant='secondary'
+                asChild
+                className='border border-red-200/80 bg-background text-foreground hover:bg-red-100/70 dark:border-red-900/60 dark:hover:bg-red-950/50'
+              >
+                <Link
+                  to='/classes/students/$studentId'
+                  params={{ studentId: student.student_id }}
+                >
+                  {student.display_name}
+                </Link>
+              </Badge>
+            ))}
+            {hiddenCount > 0 && (
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                className='h-6 px-2 text-xs text-muted-foreground hover:text-foreground'
+                onClick={() => setShowAllStudents((prev) => !prev)}
+              >
+                {showAllStudents ? '收起名单' : `展开其余 ${hiddenCount} 人`}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       {item.examples.length > 0 && (
         <div className='grid grid-cols-2 gap-3 sm:grid-cols-3'>
-          {item.examples.map((example) => (
-            <figure key={example.answer_index} className='space-y-1'>
-              {example.crop ? (
-                <img
-                  src={gradingApi.cropUrl(item.page_id, example.crop, 360)}
-                  alt={`${item.reference} 作答${example.answer_index} 截图`}
-                  className='aspect-[4/3] w-full rounded border bg-muted object-contain'
-                  loading='lazy'
-                />
-              ) : (
-                <div className='flex aspect-[4/3] items-center justify-center rounded border border-dashed text-[11px] text-muted-foreground'>
-                  云端未返回位置
-                </div>
-              )}
-              <figcaption className='text-[11px] text-muted-foreground'>
-                作答 {example.answer_index}：
-                {example.handwriting ? (
-                  <RichText text={example.handwriting} />
+          {item.examples.map((example) => {
+            const studentName = example.student_name?.trim()
+            const authorLabel = studentName
+              ? `${studentName}：`
+              : `作答 ${example.answer_index}：`
+            return (
+              <figure key={example.answer_index} className='space-y-1'>
+                {example.crop ? (
+                  <img
+                    src={gradingApi.cropUrl(item.page_id, example.crop, 360)}
+                    alt={`${item.reference} ${studentName || `作答${example.answer_index}`} 截图`}
+                    className='aspect-[4/3] w-full rounded border bg-muted object-contain'
+                    loading='lazy'
+                  />
                 ) : (
-                  '（未识别）'
+                  <div className='flex aspect-[4/3] items-center justify-center rounded border border-dashed text-[11px] text-muted-foreground'>
+                    云端未返回位置
+                  </div>
                 )}
-              </figcaption>
-            </figure>
-          ))}
+                <figcaption className='text-[11px] text-muted-foreground'>
+                  <span className='font-medium text-foreground'>
+                    {authorLabel}
+                  </span>
+                  {example.handwriting ? (
+                    <RichText text={example.handwriting} />
+                  ) : (
+                    '（未识别）'
+                  )}
+                </figcaption>
+              </figure>
+            )
+          })}
         </div>
       )}
     </li>

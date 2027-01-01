@@ -1,8 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, FileDown, Loader2, MessageSquareText } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ChevronDown,
+  FileDown,
+  FileText,
+  Loader2,
+  MessageSquareText,
+  Printer,
+} from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Table,
   TableBody,
@@ -24,19 +39,51 @@ import {
   type Mistake,
 } from '../roster-api'
 
-// 学生个人学情档案：跨批次正确率、知识点掌握与错题本
+// 学生个人学情档案：跨批次正确率、缺交记录、知识点掌握与错题本
 export function StudentProfilePage({ studentId }: { studentId: string }) {
   const profile = useQuery({
     queryKey: rosterKey('profile', studentId),
     queryFn: () => rosterApi.studentProfile(studentId),
   })
   const student = profile.data?.student
+  const missingBatches = profile.data?.missing_batches ?? []
+  const hasMistakes = Boolean(profile.data?.mistakes.length)
+  const summaryCards = profile.data
+    ? [
+        { label: '作业次数', value: profile.data.totals.batches, alert: false },
+        { label: '作答题数', value: profile.data.totals.answers, alert: false },
+        { label: '错题数', value: profile.data.totals.wrong, alert: false },
+        {
+          label: '总体正确率',
+          value: percent(profile.data.totals.accuracy),
+          alert: false,
+        },
+        ...(missingBatches.length > 0
+          ? [
+              {
+                label: '缺交次数',
+                value: missingBatches.length,
+                alert: true,
+              },
+            ]
+          : []),
+      ]
+    : []
+
   return (
     <PageLayout
       title={student ? `${student.display_name} 的学情档案` : '学情档案'}
       description={
         student
-          ? `${student.class_name ?? ''} · ${profile.data?.totals.batches ?? 0} 次作业`
+          ? [
+              student.class_name,
+              `${profile.data?.totals.batches ?? 0} 次作业`,
+              missingBatches.length > 0
+                ? `缺交 ${missingBatches.length} 次`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
           : undefined
       }
       actions={
@@ -51,30 +98,52 @@ export function StudentProfilePage({ studentId }: { studentId: string }) {
           </Button>
           {student && (
             <>
-              <Button
-                variant='outline'
-                onClick={() => downloadUrl(mistakesUrl(student.id, 'html'))}
-              >
-                <FileDown /> 错题本 HTML
-              </Button>
-              <Button
-                variant='outline'
-                onClick={() => downloadUrl(mistakesUrl(student.id, 'pdf'))}
-                disabled={!profile.data?.mistakes.length}
-              >
-                <FileDown /> 错题本 PDF
-              </Button>
-              {
-                <DraftDialog
-                  kind='message'
-                  studentId={student.id}
-                  trigger={
-                    <Button variant='outline'>
-                      <MessageSquareText /> 沟通草稿
-                    </Button>
-                  }
-                />
-              }
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant='outline'>
+                    <FileDown /> 导出错题本{' '}
+                    <ChevronDown className='size-3.5 opacity-70' />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align='end' className='w-60'>
+                  <DropdownMenuItem
+                    disabled={!hasMistakes}
+                    onSelect={() => downloadUrl(mistakesUrl(student.id, 'pdf'))}
+                  >
+                    <Printer />
+                    <div className='flex flex-col'>
+                      <span className='font-medium'>打印版错题本（PDF）</span>
+                      <span className='text-xs text-muted-foreground'>
+                        {hasMistakes
+                          ? '适合打印发给学生订正'
+                          : '暂无错题可打印'}
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() =>
+                      downloadUrl(mistakesUrl(student.id, 'html'))
+                    }
+                  >
+                    <FileText />
+                    <div className='flex flex-col'>
+                      <span>离线网页版（HTML）</span>
+                      <span className='text-xs text-muted-foreground'>
+                        浏览器打开或发给家长查看
+                      </span>
+                    </div>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+              <DraftDialog
+                kind='message'
+                studentId={student.id}
+                trigger={
+                  <Button>
+                    <MessageSquareText /> 家校沟通草稿
+                  </Button>
+                }
+              />
             </>
           )}
         </>
@@ -90,25 +159,75 @@ export function StudentProfilePage({ studentId }: { studentId: string }) {
       )}
       {profile.data && (
         <div className='space-y-6'>
-          <div className='grid gap-3 sm:grid-cols-4'>
-            {[
-              { label: '作业次数', value: profile.data.totals.batches },
-              { label: '作答题数', value: profile.data.totals.answers },
-              { label: '错题数', value: profile.data.totals.wrong },
-              {
-                label: '总体正确率',
-                value: percent(profile.data.totals.accuracy),
-              },
-            ].map((card) => (
-              <div key={card.label} className='rounded-lg border p-4'>
-                <div className='text-xs text-muted-foreground'>
+          <div
+            className={
+              missingBatches.length > 0
+                ? 'grid gap-3 sm:grid-cols-5'
+                : 'grid gap-3 sm:grid-cols-4'
+            }
+          >
+            {summaryCards.map((card) => (
+              <div
+                key={card.label}
+                className={
+                  card.alert
+                    ? 'rounded-lg border border-amber-300/80 bg-amber-50/60 p-4 dark:border-amber-800/70 dark:bg-amber-950/30'
+                    : 'rounded-lg border p-4'
+                }
+              >
+                <div
+                  className={
+                    card.alert
+                      ? 'flex items-center gap-1 text-xs font-medium text-amber-800 dark:text-amber-300'
+                      : 'text-xs text-muted-foreground'
+                  }
+                >
+                  {card.alert && <AlertTriangle className='size-3.5' />}
                   {card.label}
                 </div>
-                <div className='text-2xl font-semibold'>{card.value}</div>
+                <div
+                  className={
+                    card.alert
+                      ? 'text-2xl font-semibold text-amber-700 tabular-nums dark:text-amber-400'
+                      : 'text-2xl font-semibold tabular-nums'
+                  }
+                >
+                  {card.value}
+                </div>
               </div>
             ))}
           </div>
           <p className='text-xs text-muted-foreground'>{profile.data.scope}</p>
+
+          {missingBatches.length > 0 && (
+            <section className='space-y-2 rounded-lg border border-amber-200/80 bg-amber-50/40 p-4 dark:border-amber-900/60 dark:bg-amber-950/20'>
+              <div className='flex items-center gap-2'>
+                <AlertTriangle className='size-4 text-amber-600 dark:text-amber-400' />
+                <h2 className='font-semibold text-amber-900 dark:text-amber-200'>
+                  缺交作业（{missingBatches.length} 次）
+                </h2>
+              </div>
+              <ul className='divide-y divide-amber-200/60 text-sm dark:divide-amber-900/50'>
+                {missingBatches.map((batch) => (
+                  <li
+                    key={batch.id}
+                    className='flex items-center justify-between gap-4 py-2 first:pt-1 last:pb-0'
+                  >
+                    <Link
+                      className='font-medium text-foreground underline-offset-2 hover:underline'
+                      to='/grading/$batchId'
+                      params={{ batchId: batch.id }}
+                    >
+                      {batch.title}
+                    </Link>
+                    <span className='shrink-0 text-xs text-muted-foreground tabular-nums'>
+                      {(batch.created_at || '').slice(0, 10)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           {profile.data.totals.batches === 0 ? (
             <p className='rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground'>

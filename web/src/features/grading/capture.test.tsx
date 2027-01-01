@@ -12,6 +12,7 @@ import {
   gradingApi,
 } from './api'
 import { CaptureUpload } from './capture'
+import { type RosterClass, type Student, rosterApi } from './roster-api'
 
 const navigateMock = vi.fn()
 const inspectMock = vi.fn()
@@ -78,7 +79,81 @@ const mockOptions: GradingOptions = {
   profiles: {},
 }
 
-const showCapture = () =>
+const mockClasses: RosterClass[] = [
+  {
+    id: 'c1',
+    name: '初二(1)班',
+    grade: 'g8',
+    subject: 'math',
+    mode: 'name',
+    mode_label: '实名',
+    privacy_confirmed: true,
+    created_at: '2026-09-01T00:00:00Z',
+    student_count: 3,
+    can_edit: true,
+  },
+  {
+    id: 'c2',
+    name: '初二(2)班',
+    grade: 'g8',
+    subject: null,
+    mode: 'alias',
+    mode_label: '化名',
+    privacy_confirmed: false,
+    created_at: '2026-09-01T00:00:00Z',
+    student_count: 2,
+    can_edit: true,
+  },
+]
+
+const mockStudents: Student[] = [
+  {
+    id: 's1',
+    class_id: 'c1',
+    name: '张三',
+    student_no: '01',
+    alias: '',
+    seat: '1',
+    active: true,
+    position: 0,
+    display_name: '张三',
+  },
+  {
+    id: 's2',
+    class_id: 'c1',
+    name: '李四',
+    student_no: '02',
+    alias: '',
+    seat: '2',
+    active: true,
+    position: 1,
+    display_name: '李四',
+  },
+  {
+    id: 's3',
+    class_id: 'c1',
+    name: '王五',
+    student_no: '03',
+    alias: '',
+    seat: '3',
+    active: true,
+    position: 2,
+    display_name: '王五',
+  },
+  {
+    id: 's4',
+    class_id: 'c1',
+    name: '赵六',
+    student_no: '04',
+    alias: '',
+    seat: '4',
+    active: false,
+    position: 3,
+    display_name: '赵六',
+  },
+]
+
+const showCapture = (props?: { initialClassId?: string }) =>
   render(
     <QueryClientProvider
       client={
@@ -86,7 +161,7 @@ const showCapture = () =>
       }
     >
       <Toaster />
-      <CaptureUpload />
+      <CaptureUpload {...props} />
     </QueryClientProvider>
   )
 
@@ -103,12 +178,14 @@ beforeEach(() => {
       display_name: '王老师',
       role: 'teacher',
       school_id: 's1',
-      school_name: '实验小学',
+      school_name: '实验中学',
       must_change_password: false,
     },
     csrf_token: 'csrf',
   })
   vi.spyOn(gradingApi, 'getOptions').mockResolvedValue(mockOptions)
+  vi.spyOn(rosterApi, 'listClasses').mockResolvedValue([])
+  vi.spyOn(rosterApi, 'listStudents').mockResolvedValue([])
 })
 
 describe('CaptureUpload', () => {
@@ -174,13 +251,67 @@ describe('CaptureUpload', () => {
     await expect
       .element(screen.getByText(/1 张照片有质量问题，缩略图上已标出，建议重拍/))
       .toBeInTheDocument()
-    // 有问题的照片照样留在待上传列表里
     await expect
       .element(screen.getByRole('button', { name: '上传并批改（2 张）' }))
       .toBeInTheDocument()
   })
 
-  it('uploads every kept shot with the chosen subject and grade', async () => {
+  it('confirms retake or keep on camera capture when quality issues are interrupting', async () => {
+    inspectMock.mockResolvedValue(blurry)
+    const stream = new MediaStream()
+    const getUserMedia = vi.fn().mockResolvedValue(stream)
+    Object.defineProperty(navigator, 'mediaDevices', {
+      value: { getUserMedia },
+      configurable: true,
+    })
+    const playSpy = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined)
+    const toBlobSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toBlob')
+      .mockImplementation((cb) => {
+        cb(new Blob(['img'], { type: 'image/jpeg' }))
+      })
+
+    const screen = await showCapture()
+    await userEvent.click(screen.getByRole('button', { name: '打开相机' }))
+    const video = screen.container.querySelector('video')!
+    Object.defineProperty(video, 'videoWidth', {
+      value: 800,
+      configurable: true,
+    })
+    Object.defineProperty(video, 'videoHeight', {
+      value: 1000,
+      configurable: true,
+    })
+
+    // 第一次拍摄：模糊触发弹窗，选「重拍」丢弃
+    await userEvent.click(screen.getByRole('button', { name: '拍照' }))
+    await expect
+      .element(screen.getByRole('alertdialog', { name: '照片质量提醒' }))
+      .toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '重拍' }))
+    await expect
+      .element(screen.getByRole('alertdialog', { name: '照片质量提醒' }))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByText(/已拍 \d+ 张/))
+      .not.toBeInTheDocument()
+
+    // 第二次拍摄：选「仍然保留」进入已拍列表
+    await userEvent.click(screen.getByRole('button', { name: '拍照' }))
+    await expect
+      .element(screen.getByRole('alertdialog', { name: '照片质量提醒' }))
+      .toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: '仍然保留' }))
+    await expect.element(screen.getByText('已拍 1 张')).toBeInTheDocument()
+    await expect.element(screen.getByText('1 张建议重拍')).toBeInTheDocument()
+
+    playSpy.mockRestore()
+    toBlobSpy.mockRestore()
+  })
+
+  it('uploads every kept shot with the chosen subject and grade without class binding', async () => {
     const createSpy = vi
       .spyOn(gradingApi, 'createBatch')
       .mockResolvedValue({ id: 'batch-capture-1' })
@@ -209,6 +340,8 @@ describe('CaptureUpload', () => {
       grade: 'g1',
       taskType: 'general',
     })
+    expect(createSpy.mock.calls[0][0].classId).toBeUndefined()
+    expect(createSpy.mock.calls[0][0].studentIds).toBeUndefined()
     expect(createSpy.mock.calls[0][0].files.map((f) => f.name)).toEqual([
       'a.png',
       'b.pdf',
@@ -220,5 +353,181 @@ describe('CaptureUpload', () => {
     expect(localStorage.getItem('grading-profile-pref:s1:u1')).toContain(
       '"subject":"math"'
     )
+  })
+
+  it('auto-inherits subject and grade from initialClassId and prompts only for missing fields', async () => {
+    vi.spyOn(rosterApi, 'listClasses').mockResolvedValue(mockClasses)
+    vi.spyOn(rosterApi, 'listStudents').mockResolvedValue(mockStudents)
+
+    const screen = await showCapture({ initialClassId: 'c1' })
+
+    // 自动继承八年级 · 数学，不强迫手选学科年级
+    await expect
+      .element(screen.getByText('学科与年级（自动继承自班级）'))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByText('八年级 · 数学', { exact: true }))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('combobox', { name: '学科' }))
+      .not.toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('combobox', { name: '年级' }))
+      .not.toBeInTheDocument()
+
+    // 切到未设学科的班级 c2：年级继续继承，只提示补选学科
+    await userEvent.click(screen.getByRole('combobox', { name: '选择班级' }))
+    await userEvent.click(
+      screen.getByRole('option', { name: '初二(2)班（2 人）' })
+    )
+    await expect
+      .element(screen.getByText(/班级未完善学科，请在右侧补选/))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('combobox', { name: '学科' }))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('combobox', { name: '年级' }))
+      .not.toBeInTheDocument()
+  })
+
+  it('binds multi-page shots along roster, skips missing students, copies missing list, and submits classId + studentIds', async () => {
+    vi.spyOn(rosterApi, 'listClasses').mockResolvedValue(mockClasses)
+    vi.spyOn(rosterApi, 'listStudents').mockResolvedValue(mockStudents)
+    const createSpy = vi
+      .spyOn(gradingApi, 'createBatch')
+      .mockResolvedValue({ id: 'batch-roster-1' })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    const screen = await showCapture({ initialClassId: 'c1' })
+
+    // 初始落在第一位活跃学生（不活跃学生赵六自动过滤，共 3 位）
+    await expect
+      .element(screen.getByText('第 1 / 3 位 · 01 张三（本生已拍 0 页）'))
+      .toBeInTheDocument()
+
+    // 默认关闭「自动跳下一位」，给张三连拍 2 页（双面作业）
+    await userEvent.upload(screen.getByLabelText('选择照片', { exact: true }), [
+      new File(['z1'], 'z1.png', { type: 'image/png' }),
+    ])
+    await expect
+      .element(screen.getByText('第 1 / 3 位 · 01 张三（本生已拍 1 页）'))
+      .toBeInTheDocument()
+
+    await userEvent.upload(screen.getByLabelText('选择照片', { exact: true }), [
+      new File(['z2'], 'z2.png', { type: 'image/png' }),
+    ])
+    await expect
+      .element(screen.getByText('第 1 / 3 位 · 01 张三（本生已拍 2 页）'))
+      .toBeInTheDocument()
+
+    // 切到下一位（李四），点击「跳过（标缺交）」直接跳到王五
+    await userEvent.click(screen.getByRole('button', { name: '下一位' }))
+    await expect
+      .element(screen.getByText('第 2 / 3 位 · 02 李四（本生已拍 0 页）'))
+      .toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: '跳过（标缺交）' })
+    )
+    await expect
+      .element(screen.getByText('第 3 / 3 位 · 03 王五（本生已拍 0 页）'))
+      .toBeInTheDocument()
+
+    // 给王五拍 1 页
+    await userEvent.upload(screen.getByLabelText('选择照片', { exact: true }), [
+      new File(['w1'], 'w1.png', { type: 'image/png' }),
+    ])
+    await expect
+      .element(screen.getByText('第 3 / 3 位 · 03 王五（本生已拍 1 页）'))
+      .toBeInTheDocument()
+
+    // 收集汇总与一键复制缺交名单
+    await expect
+      .element(screen.getByText('已拍 2 人 / 缺交 1 人'))
+      .toBeInTheDocument()
+    await expect.element(screen.getByText('缺交（1 人）：')).toBeInTheDocument()
+
+    await userEvent.click(
+      screen.getByRole('button', { name: '一键复制缺交名单' })
+    )
+    expect(writeText).toHaveBeenCalledWith('初二(1)班 缺交（1人）：李四')
+    await expect
+      .element(screen.getByText('已复制缺交名单（1 人）'))
+      .toBeInTheDocument()
+
+    // 切换学生弹窗搜索并跳回张三
+    await userEvent.click(screen.getByRole('button', { name: '切换学生' }))
+    await userEvent.type(screen.getByLabelText('搜索学生'), '01')
+    await expect
+      .element(screen.getByRole('button', { name: /01 张三/ }))
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('button', { name: /02 李四/ }))
+      .not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /01 张三/ }))
+    await expect
+      .element(screen.getByText('第 1 / 3 位 · 01 张三（本生已拍 2 页）'))
+      .toBeInTheDocument()
+
+    // 提交上传：携带 classId 和与 files 一一对齐的 studentIds
+    await userEvent.click(
+      screen.getByRole('button', { name: '上传并批改（3 张）' })
+    )
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
+    expect(createSpy.mock.calls[0][0]).toMatchObject({
+      subject: 'math',
+      grade: 'g8',
+      taskType: 'general',
+      classId: 'c1',
+      studentIds: ['s1', 's1', 's3'],
+    })
+    expect(createSpy.mock.calls[0][0].files.map((f) => f.name)).toEqual([
+      'z1.png',
+      'z2.png',
+      'w1.png',
+    ])
+  })
+
+  it('auto-advances when toggled on and supports rebinding a single shot', async () => {
+    vi.spyOn(rosterApi, 'listClasses').mockResolvedValue(mockClasses)
+    vi.spyOn(rosterApi, 'listStudents').mockResolvedValue(mockStudents)
+    const createSpy = vi
+      .spyOn(gradingApi, 'createBatch')
+      .mockResolvedValue({ id: 'batch-auto-1' })
+
+    const screen = await showCapture({ initialClassId: 'c1' })
+    await expect
+      .element(screen.getByText('第 1 / 3 位 · 01 张三（本生已拍 0 页）'))
+      .toBeInTheDocument()
+
+    // 打开「自动跳下一位」
+    await userEvent.click(screen.getByRole('switch', { name: '自动跳下一位' }))
+    await userEvent.upload(screen.getByLabelText('选择照片', { exact: true }), [
+      new File(['p1'], 'p1.png', { type: 'image/png' }),
+    ])
+    // 拍完 1 页自动跳到李四
+    await expect
+      .element(screen.getByText('第 2 / 3 位 · 02 李四（本生已拍 0 页）'))
+      .toBeInTheDocument()
+
+    // 单张改绑：把 p1.png 从张三改绑到王五
+    await userEvent.click(
+      screen.getByRole('combobox', { name: '归属学生：p1.png' })
+    )
+    await userEvent.click(screen.getByRole('option', { name: '03 王五' }))
+
+    await userEvent.click(
+      screen.getByRole('button', { name: '上传并批改（1 张）' })
+    )
+    await vi.waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1))
+    expect(createSpy.mock.calls[0][0]).toMatchObject({
+      classId: 'c1',
+      studentIds: ['s3'],
+    })
   })
 })

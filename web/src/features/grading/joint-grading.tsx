@@ -20,16 +20,24 @@ import { type PageInfo, gradingApi, gradingKey } from './api'
 const MIN_JOINT = 2
 const MAX_JOINT = 6
 
-// 多图联合批改：一道题跨了两页时，把这几页合成一个任务提交（ImageBase64List），结果按页拆回
+// 跨页合并批改：一道题写到下一页时，把相邻几页合在一起提交，结果仍按原页拆回
 export function JointGradingDialog({
   batchId,
   pages,
+  open: controlledOpen,
+  onOpenChange: controlledOnOpenChange,
+  hideTrigger = false,
 }: {
   batchId: string
   pages: PageInfo[]
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  hideTrigger?: boolean
 }) {
   const queryClient = useQueryClient()
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = controlledOnOpenChange ?? setUncontrolledOpen
   const [selected, setSelected] = useState<string[]>([])
   // 只有还没批改、没在跑的页能参与
   const candidates = pages.filter(
@@ -40,7 +48,7 @@ export function JointGradingDialog({
     mutationFn: () => gradingApi.gradeJointly(batchId, selected),
     onSuccess: async (result) => {
       toast.success(
-        `已把 ${result.page_ids.length} 页合成一个任务提交，云端会一起切题批改`
+        `已把 ${result.page_ids.length} 页合在一起提交，AI 会自动衔接跨页题目`
       )
       setOpen(false)
       setSelected([])
@@ -58,28 +66,30 @@ export function JointGradingDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button
-          size='sm'
-          variant='outline'
-          title='一道题跨了两页时，把这几页合成一个任务批改'
-        >
-          <Layers /> 联合批改
-        </Button>
-      </DialogTrigger>
+      {!hideTrigger && (
+        <DialogTrigger asChild>
+          <Button
+            size='sm'
+            variant='outline'
+            title='一道题写到了下一页时，把这几页合在一起批改'
+          >
+            <Layers /> 跨页合并批改
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent className='sm:max-w-md'>
         <DialogHeader>
-          <DialogTitle>多图联合批改</DialogTitle>
+          <DialogTitle>跨页合并批改</DialogTitle>
           <DialogDescription>
-            一道题跨了两页（比如应用题写到了下一页）时，把这几页合成一个任务一起批改，云端会按跨页切题。
-            选 {MIN_JOINT}–{MAX_JOINT}{' '}
-            页未批改的页面；按页序提交，结果仍拆回各页。
+            一道题跨了两页（比如应用题写到了下一页）时，勾选相邻的 {MIN_JOINT}–
+            {MAX_JOINT} 页待批改页面合在一起识别，AI
+            会自动把跨页题目连起来批改，结果仍按原页显示。
           </DialogDescription>
         </DialogHeader>
         <div className='max-h-72 space-y-2 overflow-y-auto'>
           {candidates.length < MIN_JOINT && (
             <p className='text-sm text-muted-foreground'>
-              没有足够的待批改页面。已批改的页面不能参与联合批改。
+              没有足够的待批改页面。已批改的页面不能再参与跨页合并。
             </p>
           )}
           {candidates.map((page) => (
@@ -97,11 +107,16 @@ export function JointGradingDialog({
               />
               <span className='min-w-0 flex-1'>
                 <span className='block truncate font-medium'>
-                  第 {page.position + 1} 页 · {page.name}
+                  第 {page.position + 1} 页 · {page.student_name || page.name}
                 </span>
+                {page.student_name && (
+                  <span className='block truncate text-xs text-muted-foreground'>
+                    {page.name}
+                  </span>
+                )}
                 {page.joint_group && (
                   <span className='text-xs text-muted-foreground'>
-                    已在联合任务中
+                    已加入跨页合并
                   </span>
                 )}
               </span>
@@ -124,7 +139,7 @@ export function JointGradingDialog({
             ) : (
               <Layers />
             )}
-            联合批改 {selected.length} 页
+            合并批改 {selected.length} 页
           </Button>
         </DialogFooter>
       </DialogContent>

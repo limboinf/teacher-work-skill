@@ -380,4 +380,58 @@ describe('AnswerKeyDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: '预览影响' }))
     await vi.waitFor(() => expect(answerKeyApi.preview).toHaveBeenCalled())
   })
+
+  it('collapses manual grouping by default when every page is already bound to a student', async () => {
+    const boundBatch = makeBatch({
+      pages: [
+        {
+          ...page('p1', 0, '张三-1.png'),
+          student_id: 's1',
+          student_name: '张三',
+        },
+        {
+          ...page('p2', 1, '张三-2.png'),
+          student_id: 's1',
+          student_name: '张三',
+        },
+        {
+          ...page('p3', 2, '李四-1.png'),
+          student_id: 's2',
+          student_name: '李四',
+        },
+      ],
+    })
+    const screen = await show(boundBatch)
+
+    await expect
+      .element(
+        screen.getByText(
+          '已按学生名单自动合并为 2 份答卷（一人多页已自动归为一份）'
+        )
+      )
+      .toBeInTheDocument()
+    await expect
+      .element(screen.getByRole('heading', { name: /答卷归组/ }))
+      .not.toBeInTheDocument()
+
+    // 可以展开微调归组，也可以收起
+    await userEvent.click(screen.getByRole('button', { name: /展开调整归组/ }))
+    await expect
+      .element(screen.getByRole('heading', { name: /答卷归组（2 份）/ }))
+      .toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /收起归组明细/ }))
+    await expect
+      .element(screen.getByRole('heading', { name: /答卷归组/ }))
+      .not.toBeInTheDocument()
+
+    // 直接选模板绑定并继续，无需展开归组
+    await userEvent.click(screen.getByRole('combobox', { name: '答案模板' }))
+    await userEvent.click(
+      screen.getByRole('option', { name: '第三单元 · A · v1' })
+    )
+    await userEvent.click(screen.getByRole('button', { name: '绑定并继续' }))
+    await vi.waitFor(() =>
+      expect(answerKeyApi.bind).toHaveBeenCalledWith('b1', 'v1')
+    )
+  })
 })
