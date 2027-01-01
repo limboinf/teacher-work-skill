@@ -26,8 +26,17 @@ export default defineConfig({
     include: ['@radix-ui/react-select'],
   },
   server: {
-    // 批改后端：app/api.py（uvicorn，8765 端口）
-    proxy: { '/api': { target: process.env.API_URL ?? 'http://127.0.0.1:8765', changeOrigin: false } },
+    // 批改后端：app/api.py（uvicorn，8765 端口）；/mcp 与线上 Nginx 一样直连后端
+    proxy: {
+      '/api': {
+        target: process.env.API_URL ?? 'http://127.0.0.1:8765',
+        changeOrigin: false,
+      },
+      '/mcp': {
+        target: process.env.API_URL ?? 'http://127.0.0.1:8765',
+        changeOrigin: false,
+      },
+    },
   },
   test: {
     silent: 'passed-only',

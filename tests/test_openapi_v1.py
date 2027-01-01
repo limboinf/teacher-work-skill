@@ -126,6 +126,16 @@ class OpenAPIV1Tests(unittest.TestCase):
         image = self.writer.get(f"/api/v1/pages/{page_id}/image")
         self.assertEqual((image.status_code, image.headers["content-type"]), (200, "image/jpeg"))
         self.assertEqual(self.other.get(f"/api/v1/pages/{page_id}/image").status_code, 404)
+        # 与 /api/batches 对齐：step_correction / essay_full_score 可以显式指定（之前只有内部接口认）
+        with patch.object(self.api.service, "enqueue", return_value=False):
+            stepped = self.writer.post("/api/v1/batches", data={"title": "步骤批改", "subject": "math", "grade": "g7", "step_correction": "true"},
+                                       files=[("files", ("b.png", self.png(), "image/png"))]).json()
+            plain = self.writer.post("/api/v1/batches", data={"title": "关闭步骤", "subject": "math", "grade": "g7", "step_correction": "false"},
+                                     files=[("files", ("c.png", self.png(), "image/png"))]).json()
+        with self.api.service._db() as db:
+            modes = [(row[0], row[1]) for row in db.execute("SELECT id, mode FROM batches WHERE id IN (?, ?)", (stepped["id"], plain["id"]))]
+        by_id = dict(modes)
+        self.assertEqual((by_id[stepped["id"]], by_id[plain["id"]]), ("step", "standard"))
         self.__class__.batch_id, self.__class__.page_id = batch["id"], page_id
 
     def test_3_webhook_management_and_delivery(self):

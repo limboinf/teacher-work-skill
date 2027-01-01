@@ -88,7 +88,7 @@ export function GradingBatch({
           </Badge>
         )}
         {batch && (
-          <span className='text-sm text-muted-foreground'>
+          <span className='shrink-0 text-sm whitespace-nowrap text-muted-foreground'>
             {batch.done}/{batch.total} 已批改
           </span>
         )}
@@ -209,7 +209,7 @@ export function GradingBatch({
                     etaSeconds={batch?.eta_seconds}
                     readOnly={readOnly}
                   />
-                ) : (
+                ) : error ? null : (
                   <div className='flex h-full items-center justify-center text-muted-foreground'>
                     <Loader2 className='me-2 size-4 animate-spin' /> 载入中…
                   </div>

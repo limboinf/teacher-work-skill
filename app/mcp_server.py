@@ -98,14 +98,26 @@ def _status(batch: dict) -> str:
 
 
 def allowed_hosts(extra: list[str] | None = None) -> list[str]:
-    """Streamable HTTP 的 Host 白名单（防 DNS 重绑定）：本机 + TEACHER_PUBLIC_ORIGIN + TEACHER_MCP_ALLOWED_HOSTS。"""
+    """Streamable HTTP 的 Host 白名单（防 DNS 重绑定）：本机 + TEACHER_PUBLIC_ORIGIN + TEACHER_MCP_ALLOWED_HOSTS。
+
+    SDK 拿完整的 Host 头（含端口）做精确比较，只有以 ``:*`` 结尾的条目才匹配任意端口；
+    所以不带端口的条目都会再补一条 ``host:*``，否则本机 ``127.0.0.1:8765``、``localhost:5173`` 这类带端口的访问一律 421。
+    要限定端口就把条目写成 ``host:port``。
+    """
+    import re
     from urllib.parse import urlparse
-    hosts = ["localhost", "127.0.0.1", "::1"]
+    entries = ["localhost", "127.0.0.1", "[::1]"]
     origin = os.environ.get("TEACHER_PUBLIC_ORIGIN", "").strip()
     if origin:
-        hosts.append(urlparse(origin).hostname or origin)
-    hosts += [h.strip() for h in os.environ.get("TEACHER_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
-    hosts += [h for h in (extra or []) if h]
+        parsed = urlparse(origin if "://" in origin else f"//{origin}")
+        entries += [parsed.netloc or origin, parsed.hostname or origin]
+    entries += [h.strip() for h in os.environ.get("TEACHER_MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
+    entries += [h for h in (extra or []) if h]
+    hosts: list[str] = []
+    for host in entries:
+        hosts.append(host)
+        if not host.endswith(":*") and not re.search(r":\d+$", host):
+            hosts.append(f"{host}:*")
     return list(dict.fromkeys(hosts))
 
 

@@ -83,8 +83,13 @@ class Sender:
 
     def send(self, url: str, body: bytes, headers: dict) -> tuple[int | None, str | None]:
         request = urllib.request.Request(url, data=body, method="POST", headers=headers)
+        # 本机回环地址不走系统代理：开发机常设 http_proxy，会把 127.0.0.1 的回调也转给代理
+        if (urlparse(url).hostname or "") in ("localhost", "127.0.0.1", "::1"):
+            open_request = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+        else:
+            open_request = urllib.request.urlopen
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as resp:
+            with open_request(request, timeout=TIMEOUT_SECONDS) as resp:
                 return resp.status, None
         except urllib.error.HTTPError as error:
             return error.code, f"HTTP {error.code}"
@@ -100,6 +105,7 @@ class WebhookService:
         self.autostart = autostart
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
+        self._wake = threading.Event()
         with self._db() as db:
             db.executescript(SCHEMA)
 
@@ -257,23 +263,37 @@ class WebhookService:
 
     # ---- 后台线程 ----
     def kick(self) -> None:
-        """有待投递记录时启动后台线程（幂等）。"""
+        """有待投递记录时启动后台线程（幂等）；线程已在跑就把它从等待里叫醒。"""
         if not self.autostart:
             return
+        self._wake.set()
         with self._lock:
             if self._thread and self._thread.is_alive():
                 return
             self._thread = threading.Thread(target=self._loop, name="webhook-deliver", daemon=True)
             self._thread.start()
 
+    def _seconds_until_retry(self) -> float | None:
+        """还有待投递 / 待重试记录时，返回距最早一次的秒数；没有则 None，线程可以退出。"""
+        with self._db() as db:
+            rows = [r[0] for r in db.execute("SELECT next_retry_at FROM webhook_deliveries WHERE status='pending'").fetchall()]
+        if not rows:
+            return None
+        now = datetime.now()
+        due = [datetime.fromisoformat(r) if r else now for r in rows]
+        return max((min(due) - now).total_seconds(), 0.0)
+
     def _loop(self) -> None:
-        idle = 0
-        while idle < 3:
+        # 失败的投递要等到 next_retry_at 才能重发：线程得活着等到那个时刻，不能空闲几秒就退出，
+        # 否则没有新批次进来时「1m / 5m / 30m … 重试」永远不会发生。新事件入队会 kick() 把它叫醒。
+        while True:
+            self._wake.clear()
             try:
-                if self.deliver_pending() == 0:
-                    idle += 1
-                else:
-                    idle = 0
+                self.deliver_pending()
+                wait = self._seconds_until_retry()
             except Exception:
-                idle += 1
-            time.sleep(2)
+                wait = 2.0
+            if wait is None and not self._wake.is_set():
+                return  # 没有待投递记录了；期间有人 kick 就再跑一轮
+            # 最多睡 5 秒就回头看一眼：重试时间被改过（比如手动重试）或服务刚重启都能及时捡起
+            self._wake.wait(min(max(wait if wait is not None else 0.0, 0.5), 5))

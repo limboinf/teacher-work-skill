@@ -73,13 +73,15 @@ def create_v1_router(service, webhooks, usage) -> APIRouter:
     @router.post("/batches", response_model=V1Batch, status_code=201, summary="创建批次并开始批改")
     async def create_batch(
         files: list[UploadFile] = File(...), title: str = Form(""), subject: str = Form(""), grade: str = Form(""),
-        task_type: str = Form("general"), webhook_url: str | None = Form(None),
+        task_type: str = Form("general"), step_correction: bool | None = Form(None), essay_full_score: int | None = Form(None),
+        webhook_url: str | None = Form(None),
         identity: Identity = Depends(get_current_identity),
     ):
         uploads = [(f.filename or "image", await f.read()) for f in files]
         try:
             usage.ensure_capacity(school_id=identity.school_id, owner_user_id=identity.user_id, additional_pages=len(uploads))
             batch_id = service.create_batch(title, uploads, subject=subject or None, grade=grade or None, task_type=task_type,
+                                            essay_full_score=essay_full_score, step_correction=step_correction,
                                             school_id=identity.school_id, owner_user_id=identity.user_id)
         except QuotaExceeded as error:
             raise HTTPException(402, str(error)) from None

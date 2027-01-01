@@ -59,6 +59,8 @@ mcp_app = mcp.streamable_http_app()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # 重启后把上次没发完的 Webhook 重试捡起来
+    webhooks.kick()
     # MCP Streamable HTTP 的会话管理器要随服务启停
     async with mcp.session_manager.run():
         yield
@@ -97,6 +99,9 @@ async def private_api_responses(request: Request, call_next):
             return _mcp_error(405, "此 MCP 服务为无状态模式，只接受 POST 请求")
         if request.method == "DELETE":
             return Response(status_code=200)
+        if request.url.path != "/mcp/":
+            # 文档与 Nginx 写的都是 POST /mcp；Mount 只认 /mcp/，不补斜杠会被 307 到 /mcp/（精确匹配的 Nginx location 接不住）
+            request.scope["path"] = "/mcp/"
         token = mcp_identity.set(identity)
         try:
             return await call_next(request)

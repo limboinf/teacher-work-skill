@@ -24,6 +24,20 @@ def _clean(text) -> str:
     return latex_to_text(str(text or "")).strip()
 
 
+UNTAGGED_LABEL = "未标注"
+
+
+def _refs(refs: list[str], limit: int = 6) -> str:
+    """题号引用最多列 limit 条，多出来的用「…」收尾，不把某条引用截成半截。"""
+    return "、".join(refs[:limit]) + ("…" if len(refs) > limit else "")
+
+
+def _short(text: str, limit: int = 40) -> str:
+    """给家长看的摘录：题干 / 作答 / 正确答案都截到 limit 字以内。"""
+    text = str(text or "").strip()
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
 def _strip_latex_all(text: str) -> str:
     import re
     text = re.sub(r"\$[^$]*\$", lambda m: latex_to_text(m.group(0)), text or "")
@@ -42,11 +56,13 @@ def class_notice(batch: dict, report: dict, *, style: str, submitted: int | None
     title = batch.get("title") or "本次作业"
     weak = sorted((p for p in report.get("knowledge_points") or [] if p.get("wrong")),
                   key=lambda p: -p["wrong"])[:MAX_POINTS]
-    weak_text = "、".join(f"{p['name']}（{_pct(p['wrong'], p['questions'])}的同学出错）" for p in weak) or "暂无明显薄弱点"
+    has_weak = bool(weak)
+    weak_text = "、".join(f"{p['name']}（{_pct(p['wrong'], p['questions'])}的同学出错）" for p in weak) or (
+        "本次错题暂未归到知识点，请对照批注逐题订正" if totals.get("wrong") else "暂无明显薄弱点")
     if style == "brief":
         lines = [f"各位家长好，{title}已批改完成。"]
         if accuracy is not None:
-            lines.append(f"整体得分率约 {accuracy:.0%}；需要重点关注：{weak_text}。")
+            lines.append(f"整体得分率约 {accuracy:.0%}。" + (f"需要重点关注：{weak_text}。" if has_weak else ""))
         if submitted is not None:
             lines.append(f"已交 {submitted} 人" + (f"，未交 {len(missing)} 人" if missing else "") + "。")
         if include_praise and praise:
@@ -56,7 +72,10 @@ def class_notice(batch: dict, report: dict, *, style: str, submitted: int | None
         lines = [f"各位家长：{title}已完成批改，现将情况通报如下。"]
         lines.append(f"一、整体情况：共 {totals.get('questions', 0)} 题，" +
                      (f"已判定作答得分率 {accuracy:.0%}。" if accuracy is not None else "部分作答尚待复核。"))
-        lines.append(f"二、主要问题：{weak_text}。建议针对以上知识点复习巩固。")
+        if has_weak:
+            lines.append(f"二、主要问题：{weak_text}。建议针对以上知识点复习巩固。")
+        else:
+            lines.append("二、主要问题：" + ("本次错题暂未归到知识点，建议对照批注逐题订正。" if totals.get("wrong") else "暂无明显薄弱点。"))
         if submitted is not None:
             names = "、".join(missing) if include_missing_names and missing else ""
             lines.append(f"三、完成情况：已交 {submitted} 人，未交 {len(missing)} 人" + (f"（{names}）" if names else "") + "。")
@@ -68,13 +87,16 @@ def class_notice(batch: dict, report: dict, *, style: str, submitted: int | None
         if accuracy is not None:
             mood = "大部分孩子掌握得不错" if accuracy >= 0.7 else "还有不少需要巩固的地方"
             lines.append(f"这次整体得分率 {accuracy:.0%}，{mood}。")
-        lines.append(f"比较容易出错的地方是：{weak_text}。这些都是接下来学习的重点，孩子们订正时可以多聊聊错在哪里。")
+        if has_weak:
+            lines.append(f"比较容易出错的地方是：{weak_text}。这些都是接下来学习的重点，孩子们订正时可以多聊聊错在哪里。")
+        elif totals.get("wrong"):
+            lines.append("这次有错题还没归到具体知识点，请孩子们对照批注逐题订正。")
         if submitted is not None and missing:
             lines.append(f"还有 {len(missing)} 位同学没交，请家长帮忙提醒一下～")
         if include_praise and praise:
             lines.append(f"这次全对的孩子：{'、'.join(praise)}，给你们点赞！")
         lines.append("请大家抽空陪孩子看看错题、说说思路，谢谢！")
-    return {"title": f"{title}·班级通报", "style": style, "text": "\n".join(lines), "weak_points": [p["name"] for p in weak]}
+    return {"title": f"{title} · 班级通报", "style": style, "text": "\n".join(lines), "weak_points": [p["name"] for p in weak]}
 
 
 # ---------- 家校沟通：个别沟通 ----------
@@ -89,7 +111,8 @@ def student_message(profile: dict, *, style: str = "warm", teacher_name: str = "
     mistakes = profile.get("mistakes") or []
     recent = (profile.get("batches") or [])[:3]
     points = (profile.get("knowledge_points") or [])[:MAX_POINTS]
-    weak = [p for p in points if p.get("wrong")]
+    # 「未标注」只是占位，不能当成知识点写给家长
+    weak = [p for p in points if p.get("wrong") and (p.get("label") or "") not in ("", UNTAGGED_LABEL)]
     accuracy = totals.get("accuracy")
 
     signature = teacher_name if (not teacher_name or teacher_name.endswith("老师")) else f"{teacher_name}老师"
@@ -98,7 +121,9 @@ def student_message(profile: dict, *, style: str = "warm", teacher_name: str = "
         lines.append(f"{name}家长您好，最近几次作业整体得分率 {accuracy:.0%}。" if accuracy is not None else f"{name}家长您好。")
         if weak:
             lines.append("薄弱点：" + "、".join(p["label"] for p in weak) + "。")
-        lines.append("请督促订正错题，有事随时联系。")
+            lines.append("请督促订正错题，有事随时联系。")
+        else:
+            lines.append(("这次的错题暂未归到知识点，请对照批注逐题订正。" if mistakes else "请继续保持。") + "有事随时联系。")
     elif style == "formal":
         lines.append(f"{name}家长您好，我是{signature}，向您反馈近期作业情况。")
         lines.append("一、整体情况：" + (f"近期 {totals.get('batches', 0)} 次作业，作答正确率 {accuracy:.0%}。" if accuracy is not None else "近期作答尚待复核。"))
@@ -106,23 +131,29 @@ def student_message(profile: dict, *, style: str = "warm", teacher_name: str = "
             lines.append("二、各次作业：" + "；".join(f"{b.get('batch_title') or b.get('title')} {b.get('accuracy'):.0%}" for b in recent if b.get("accuracy") is not None) + "。")
         if weak:
             lines.append("三、薄弱知识点：" + "、".join(f"{p['label']}（错 {p['wrong']} 题）" for p in weak) + "。")
+        elif mistakes:
+            lines.append("三、主要问题：错题暂未归到知识点，建议对照批注逐题订正。")
         lines.append("四、建议：督促孩子独立订正错题，复述关键步骤；完成同知识点变式练习。感谢配合！")
     else:
         lines.append(f"{name}家长您好，想跟您聊聊孩子最近的作业情况～")
         if accuracy is not None:
-            lines.append(f"最近几次作业整体得分率 {accuracy:.0%}，感谢家长一直的陪伴和支持。")
+            lines.append(f"最近几次作业整体得分率 {accuracy:.0%}。")
         if weak:
             lines.append("目前容易出错的地方是：" + "、".join(p["label"] for p in weak) + "，这些是接下来学习的重点。")
+        elif mistakes:
+            lines.append("这次有错题还没归到具体知识点，建议先对照批注逐题订正。")
         lines.append("建议让孩子把错题重新做一遍，说说当时是怎么想的；有需要随时联系我。")
     # 证据：最近 3 道错题（题干 / 孩子的答案 / 正确答案）
     examples = []
     for m in mistakes[:MAX_EXAMPLES]:
         title = _strip_latex_all(m.get("question_title"))
-        examples.append(f"· {m.get('batch_title') or ''} 第{m.get('question_index')}题 {_clean(title)[:40]}：孩子写「{_clean(m.get('answer'))}」，正确答案「{_clean(m.get('right_answer'))}」"
-                        + (f"（{', '.join(m.get('knowledge_points') or [])}）" if m.get("knowledge_points") else ""))
+        tags = [t for t in (m.get("knowledge_points") or []) if t and t != UNTAGGED_LABEL]
+        # 正确答案常是云端的长篇解析，发给家长前截短
+        examples.append(f"· {m.get('batch_title') or ''} 第{m.get('question_index')}题 {_short(_clean(title))}：孩子写「{_short(_clean(m.get('answer')))}」，正确答案「{_short(_clean(m.get('right_answer')))}」"
+                        + (f"（{', '.join(tags)}）" if tags else ""))
     if examples:
         lines.extend(["", "错题摘录：", *examples])
-    return {"title": f"{name}·沟通草稿", "style": style, "text": "\n".join(lines), "weak_points": [p["label"] for p in weak]}
+    return {"title": f"{name} · 沟通草稿", "style": style, "text": "\n".join(lines), "weak_points": [p["label"] for p in weak]}
 
 
 # ---------- 备课：讲评课教案 ----------
@@ -166,14 +197,14 @@ def review_lesson_plan(batch: dict, report: dict, *, duration: int = 40, teacher
         ]),
     ]
     header = f"学科：{subject}　课时：{duration} 分钟" + (f"　班级：{batch['class_name']}" if batch.get("class_name") else "")
-    sections = [f"# {title}·讲评课教案", "", header, "",
+    sections = [f"# {title} · 讲评课教案", "", header, "",
                 "## 一、教学目标"] + [f"{i + 1}. {o}" for i, o in enumerate(objectives)] + [
                 "", "## 二、教学重难点", f"- 重点：{'；'.join(key_points)}", f"- 难点：{'；'.join(difficulty) or '典型错题的错因分析'}",
                 "", "## 三、学情分析",
                 f"- 本次作业共 {totals.get('questions', 0)} 题、{totals.get('answers', 0)} 份作答，" +
                 (f"得分率 {accuracy:.0%}；" if accuracy is not None else "") + f"错 {totals.get('wrong', 0)} 份、半对 {totals.get('partial', 0)} 份、未判定 {totals.get('unknown', 0)} 份。",
                 ] + ([f"- 「{p['name']}」：{_pct(p['wrong'], p['questions'])} 的同学出错" +
-                     (f"（{'、'.join(p.get('references') or [])[:60]}）" if p.get("references") else "") for p in points[:MAX_POINTS]]
+                     (f"（{_refs(p.get('references') or [])}）" if p.get("references") else "") for p in points[:MAX_POINTS]]
                     or ["- 暂无带知识点标签的错题"]) + [
                 "", "## 四、教学过程"] + [line for head, items in process for line in (head, *[f"- {x}" for x in items])] + [
                 "", "## 五、板书设计", "- 课题：" + "、".join(key_points),
@@ -182,7 +213,7 @@ def review_lesson_plan(batch: dict, report: dict, *, duration: int = 40, teacher
                 "## 附：讲评清单"] + [f"- 第{item.get('index')}题　{item.get('title') or ''}　错 {item.get('wrong')} / {item.get('total')}" +
                                      (f"　典型错例：{'、'.join(e.get('handwriting') or '' for e in item.get('examples') or [])}" if item.get("examples") else "")
                                      for item in typical]
-    return {"title": f"{title}·讲评课教案", "text": "\n".join(sections), "knowledge_points": key_points, "duration": duration}
+    return {"title": f"{title} · 讲评课教案", "text": "\n".join(sections), "knowledge_points": key_points, "duration": duration}
 
 
 # ---------- 可选 LLM 润色 ----------

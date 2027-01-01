@@ -284,4 +284,4 @@ python …/teacher_work.py drafts <batch_id> --style brief    # 讲评课教案 
 
 部署会重启 API；检查运行任务与重启之间仍存在短暂竞态，建议在无人提交任务时操作。若流程失败，请先查看 Actions 日志及服务器容器状态，确认前后端版本后再重新部署。
 
-Nginx 配置（`deploy/nginx.conf`）由服务器手动安装到 `/etc/nginx/conf.d/teacher.conf`，部署脚本不会覆盖它。启用个人 API Token 前，需要把新版配置同步到服务器并 `nginx -s reload`：`/api/` 的 location 必须保留 `Authorization` 头（旧版会清空，导致 Bearer Token 永远到不了后端），OSS 的 location 仍应清空。启用 MCP 时还要同步新增的 `location = /mcp`（直连后端、同样保留 `Authorization`），并在服务器环境里设置 `TEACHER_PUBLIC_ORIGIN=https://你的域名`（或 `TEACHER_MCP_ALLOWED_HOSTS=你的域名`），否则 MCP 会因 Host 不在白名单返回 421。
+Nginx 配置（`deploy/nginx.conf`）由服务器手动安装到 `/etc/nginx/conf.d/teacher.conf`，部署脚本不会覆盖它。启用个人 API Token 前，需要把新版配置同步到服务器并 `nginx -s reload`：`/api/` 的 location 必须保留 `Authorization` 头（旧版会清空，导致 Bearer Token 永远到不了后端），OSS 的 location 仍应清空。启用 MCP 时还要同步新增的 `location ~ ^/mcp/?$`（直连后端、同样保留 `Authorization`，客户端配 `/mcp` 或 `/mcp/` 都能到），并在服务器环境里设置 `TEACHER_PUBLIC_ORIGIN=https://你的域名`（或 `TEACHER_MCP_ALLOWED_HOSTS=你的域名`），否则 MCP 会因 Host 不在白名单返回 421。

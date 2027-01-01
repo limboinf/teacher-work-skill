@@ -21,7 +21,7 @@ flowchart LR
 | 适合 | 本机跑、离线、开发调试 | 服务器部署、多人使用、Agent 在云端 |
 | 注意 | 批改 worker 跑在这个进程里；若 Web 服务正用同一数据目录，任务会排队等它空闲，远程请用 HTTP | 服务端只收 POST（无状态模式）；`Host` 需在白名单 |
 
-HTTP 模式的 Host 白名单（防 DNS 重绑定）默认含 `localhost / 127.0.0.1`，部署时二选一：设置 `TEACHER_PUBLIC_ORIGIN=https://你的域名`，或 `TEACHER_MCP_ALLOWED_HOSTS=你的域名`（逗号分隔，可带 `*` 通配）。
+HTTP 模式的 Host 白名单（防 DNS 重绑定）默认含 `localhost / 127.0.0.1 / [::1]`（任意端口，本机 `127.0.0.1:8765`、Vite 的 `localhost:5173` 都能直连），部署时二选一：设置 `TEACHER_PUBLIC_ORIGIN=https://你的域名`，或 `TEACHER_MCP_ALLOWED_HOSTS=你的域名`（逗号分隔；不带端口的条目匹配任意端口，要限定端口就写 `host:port`）。`POST /mcp` 与 `POST /mcp/` 都可以。
 
 ## Tools（14 个）
 

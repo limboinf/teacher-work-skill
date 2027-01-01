@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from app import webhooks as wh
@@ -160,6 +161,28 @@ class DeliveryTests(unittest.TestCase):
         self.assertEqual(self.svc.deliveries(school_id="s1", owner_user_id="u1")[0]["status"], "pending")
         self.assertEqual(self.svc.deliver_pending(), 1)
         self.assertEqual(self.svc.deliveries(school_id="s1", owner_user_id="u1")[0]["status"], "success")
+
+    def test_background_thread_waits_for_retry_without_new_events(self):
+        """第一次失败后线程要活到重试时刻，不能空闲几秒就退出（否则没人 kick 就永远不重试）。"""
+        svc = WebhookService(self.svc.db_path, sender=self.sender, autostart=True)
+        svc.create("https://a.example/hook", None, school_id="s1", owner_user_id="u1")
+        self.sender.outcomes = [(500, "HTTP 500")]  # 第一次失败，之后成功
+        svc.on_batch_finished("b1", "batch.completed")  # kick() 起线程
+        thread = svc._thread
+        self.assertIsNotNone(thread)
+        deadline = time.time() + 5
+        while time.time() < deadline and svc.deliveries(school_id="s1", owner_user_id="u1")[0]["attempts"] < 1:
+            time.sleep(0.05)
+        row = svc.deliveries(school_id="s1", owner_user_id="u1")[0]
+        self.assertEqual((row["status"], row["attempts"]), ("pending", 1))
+        # 重试本该排在 1 分钟后；这里拨到 1 秒后，期间没有任何新事件
+        with svc._db(write=True) as db:
+            db.execute("UPDATE webhook_deliveries SET next_retry_at=?",
+                       ((datetime.now() + timedelta(seconds=1)).isoformat(timespec="seconds"),))
+        thread.join(timeout=15)
+        self.assertFalse(thread.is_alive(), "没有待投递记录后线程应退出")
+        row = svc.deliveries(school_id="s1", owner_user_id="u1")[0]
+        self.assertEqual((row["status"], row["attempts"], len(self.sender.calls)), ("success", 2, 2))
 
 
 class SenderTests(unittest.TestCase):

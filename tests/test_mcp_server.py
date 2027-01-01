@@ -36,6 +36,25 @@ def call(client: TestClient, name: str, arguments: dict | None = None):
     return result.get("isError", False), text
 
 
+class AllowedHostsTests(unittest.TestCase):
+    def test_default_hosts_cover_any_port(self):
+        from app.mcp_server import allowed_hosts
+        with patch.dict(os.environ, {"TEACHER_PUBLIC_ORIGIN": "", "TEACHER_MCP_ALLOWED_HOSTS": ""}):
+            hosts = allowed_hosts()
+        for entry in ("localhost", "localhost:*", "127.0.0.1:*", "[::1]:*"):
+            self.assertIn(entry, hosts)
+        self.assertNotIn("::1", hosts)
+
+    def test_origin_and_explicit_port_entries(self):
+        from app.mcp_server import allowed_hosts
+        with patch.dict(os.environ, {"TEACHER_PUBLIC_ORIGIN": "https://teacher.example.com", "TEACHER_MCP_ALLOWED_HOSTS": "api.example.com:8443, staging.example.com"}):
+            hosts = allowed_hosts()
+        self.assertIn("teacher.example.com:*", hosts)
+        self.assertIn("api.example.com:8443", hosts)
+        self.assertNotIn("api.example.com:8443:*", hosts)  # 写了端口就只认这个端口
+        self.assertIn("staging.example.com:*", hosts)
+
+
 class MCPHTTPTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -97,6 +116,16 @@ class MCPHTTPTests(unittest.TestCase):
         result = init.json()["result"]
         self.assertEqual(result["serverInfo"]["name"], "teacher-work")
         self.assertIn("tools", result["capabilities"])
+        # 文档与 Nginx 写的都是 POST /mcp：必须直接命中，不能 307 到 /mcp/（精确匹配的 location 接不住）
+        direct = self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}},
+            headers={"Accept": "application/json, text/event-stream"}, follow_redirects=False)
+        self.assertEqual(direct.status_code, 200, direct.text)
+        # Host 带端口（本机 127.0.0.1:8765、Vite 的 localhost:5173）也在白名单内，不能 421
+        with_port = self.client.post("/mcp", json={"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "0"}}},
+            headers={"Host": "127.0.0.1:8765", "Accept": "application/json, text/event-stream"}, follow_redirects=False)
+        self.assertEqual(with_port.status_code, 200, with_port.text)
         self.assertIn("resources", result["capabilities"])
         self.assertIn("submit_homework", result["instructions"])
         self.assertEqual(rpc(self.client, "ping").json()["result"], {})

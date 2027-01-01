@@ -67,6 +67,35 @@ class TeachingDraftTests(unittest.TestCase):
         self.assertEqual(draft["weak_points"], ["一元一次方程", "合并同类项"])
         self.assertNotIn("李四", draft["text"])
 
+    def test_student_message_without_tags_or_with_long_answers(self):
+        import copy
+        profile = copy.deepcopy(PROFILE)
+        for point in profile["knowledge_points"]:
+            point["label"] = "未标注"  # 云端没给知识点标签时的占位
+        profile["mistakes"][0]["right_answer"] = "解" * 120
+        for style in ("brief", "formal", "warm"):
+            draft = student_message(profile, style=style)
+            self.assertNotIn("未标注", draft["text"], style)
+            self.assertEqual(draft["weak_points"], [], style)
+            self.assertIn("知识点", draft["text"].split("错题摘录")[0], style)
+            self.assertNotIn("感谢家长", draft["text"], style)
+            self.assertIn("「" + "解" * 40 + "…」", draft["text"], style)  # 长解析截短
+            self.assertNotIn("解" * 41, draft["text"], style)
+
+    def test_notice_when_wrong_answers_have_no_tags(self):
+        untagged = {"totals": {"wrong": 3}, "accuracy": 0.8, "knowledge_points": [{"name": "相似三角形", "questions": 5, "wrong": 0}]}
+        for style in ("brief", "formal", "warm"):
+            text = class_notice(BATCH, untagged, style=style, submitted=38, missing=[], praise=[])["text"]
+            self.assertNotIn("暂无明显薄弱点", text, style)  # 有错题就不能说「无明显薄弱点」
+            self.assertNotIn("需要重点关注：", text, style)
+            if style != "brief":
+                self.assertIn("知识点", text, style)
+        clean = {"totals": {"wrong": 0}, "accuracy": 1.0, "knowledge_points": []}
+        self.assertIn("暂无明显薄弱点", class_notice(BATCH, clean, style="formal", submitted=38, missing=[], praise=[])["text"])
+        for draft in (class_notice(BATCH, REPORT, style="brief", submitted=38, missing=[], praise=[]),
+                      review_lesson_plan(BATCH, REPORT, duration=40)):
+            self.assertIn(" · ", draft["title"])
+
     def test_lesson_plan_structure_and_scaling(self):
         plan = review_lesson_plan(BATCH, REPORT, duration=40)
         for section in ("教学目标", "教学重难点", "学情分析", "教学过程", "板书设计", "作业布置", "讲评清单"):
